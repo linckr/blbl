@@ -32,6 +32,7 @@ object EmoteBitmapLoader {
     /** Current emote cache footprint in bytes. Used by MemoryProbe. */
     fun cacheBytes(): Int = synchronized(lock) { cache.size() }
 
+    @Suppress("DEPRECATION") // Needed for API 21-33 TV devices.
     fun trimMemory(level: Int) {
         synchronized(lock) {
             when {

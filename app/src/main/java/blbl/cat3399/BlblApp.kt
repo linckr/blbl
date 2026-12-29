@@ -49,6 +49,7 @@ class BlblApp : Application() {
         EmoteBitmapLoader.trimMemory(level)
     }
 
+    @Suppress("DEPRECATION") // Needed for API 21-33 TV devices.
     override fun onLowMemory() {
         super.onLowMemory()
         ImageLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)

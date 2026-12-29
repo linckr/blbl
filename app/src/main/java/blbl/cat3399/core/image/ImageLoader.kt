@@ -34,6 +34,7 @@ object ImageLoader {
     /** Current cache footprint in bytes (LruCache sized by byteCount). Used by MemoryProbe. */
     fun cacheBytes(): Int = cache.size()
 
+    @Suppress("DEPRECATION") // Needed for API 21-33 TV devices.
     fun trimMemory(level: Int) {
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||

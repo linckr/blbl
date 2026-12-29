@@ -9,6 +9,7 @@ import blbl.cat3399.core.image.ImageLoader
 import blbl.cat3399.feature.player.PlayerPlaylistStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -25,19 +26,27 @@ object MemoryProbe {
     private const val TAG = "MemWatch"
     private const val INTERVAL_MS = 60_000L
 
-    @Volatile private var started = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var job: Job? = null
 
+    @Synchronized
     fun start(context: Context) {
-        if (started) return
-        started = true
+        if (job?.isActive == true) return
         val app = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            while (true) {
-                report(app)
-                delay(INTERVAL_MS)
+        job =
+            scope.launch {
+                while (true) {
+                    report(app)
+                    delay(INTERVAL_MS)
+                }
             }
-        }
         AppLog.i(TAG, "started interval=${INTERVAL_MS}ms")
+    }
+
+    @Synchronized
+    fun stop() {
+        job?.cancel()
+        job = null
     }
 
     private fun report(context: Context) {

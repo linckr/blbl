@@ -1027,21 +1027,15 @@ class SettingsInteractionHandler(
 
             SettingId.DanmakuOpacity -> {
                 val options = PlaybackSettingChoices.danmakuOpacities
-                fun opacityLabel(v: Float): String =
-                    if (kotlin.math.abs(v - 0.6f) < 0.001f) {
-                        String.format(Locale.US, "%.2f（建议大于0.6）", v)
-                    } else {
-                        String.format(Locale.US, "%.2f", v)
-                    }
-                val labels = options.map { opacityLabel(it) }
-                val currentValue = String.format(Locale.US, "%.2f", prefs.danmakuOpacity)
+                val labels = options.map(PlaybackSettingChoices::formatDanmakuOpacityLabel)
+                val currentIdx = options.indices.minByOrNull { kotlin.math.abs(options[it] - prefs.danmakuOpacity) } ?: 0
                 showChoiceDialog(
                     title = "弹幕透明度",
                     items = labels,
-                    current = labels.firstOrNull { it.substringBefore('（') == currentValue } ?: currentValue,
+                    current = labels[currentIdx],
                 ) { selected ->
-                    val parsed = selected.substringBefore('（').trim().toFloatOrNull()
-                    prefs.danmakuOpacity = parsed?.coerceIn(0.05f, 1.0f) ?: prefs.danmakuOpacity
+                    val picked = labels.indexOf(selected).takeIf { it >= 0 }?.let(options::get)
+                    prefs.danmakuOpacity = picked?.coerceIn(0.05f, 1.0f) ?: prefs.danmakuOpacity
                     renderer.refreshSection(entry.id)
                 }
             }

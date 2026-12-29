@@ -3,6 +3,7 @@ package blbl.cat3399.feature.player
 import blbl.cat3399.core.prefs.AppPrefs
 import blbl.cat3399.feature.player.danmaku.DanmakuFontWeight
 import blbl.cat3399.feature.player.danmaku.DanmakuLaneDensity
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -30,4 +31,11 @@ internal object PlaybackSettingChoices {
         listOf(DanmakuLaneDensity.Sparse, DanmakuLaneDensity.Standard, DanmakuLaneDensity.Dense)
     val danmakuSpeeds: List<Int> = (1..10).toList()
     val aiShieldLevels: List<Int> = (1..10).toList()
+
+    fun formatDanmakuOpacityLabel(opacity: Float): String =
+        if (abs(opacity - 0.6f) < 0.001f) {
+            String.format(Locale.US, "%.2f（建议大于0.6）", opacity)
+        } else {
+            String.format(Locale.US, "%.2f", opacity)
+        }
 }

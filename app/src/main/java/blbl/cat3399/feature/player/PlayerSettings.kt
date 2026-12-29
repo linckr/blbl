@@ -1069,13 +1069,7 @@ internal fun PlayerActivity.showDanmakuOpacityDialog() {
         title = "弹幕透明度",
         options = options,
         checkedIndex = current,
-        label = { v ->
-            if (kotlin.math.abs(v - 0.6f) < 0.001f) {
-                String.format(Locale.US, "%.2f（建议大于0.6）", v)
-            } else {
-                String.format(Locale.US, "%.2f", v)
-            }
-        },
+        label = PlaybackSettingChoices::formatDanmakuOpacityLabel,
     ) { picked ->
         applyDanmakuSettingValue(
             value = picked.coerceIn(0.05f, 1.0f),

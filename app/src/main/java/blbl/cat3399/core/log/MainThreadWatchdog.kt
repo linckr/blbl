@@ -28,6 +28,7 @@ object MainThreadWatchdog {
     private const val SAMPLE_MS = 100L
     private const val MIN_DUMP_INTERVAL_MS = 2_000L
     private const val MAX_FRAMES_PER_THREAD = 40
+    private const val MAX_LOG_BYTES = 1L * 1024L * 1024L
 
     @Volatile private var started = false
     @Volatile private var lastRespondedAt = 0L
@@ -37,19 +38,31 @@ object MainThreadWatchdog {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ping = Runnable { lastRespondedAt = SystemClock.uptimeMillis() }
     private val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-    private val executor =
-        Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "MainThreadWatchdog").apply { isDaemon = true }
-        }
+    @Volatile private var executor: java.util.concurrent.ScheduledExecutorService? = null
 
+    @Synchronized
     fun start(context: Context) {
         if (started) return
         started = true
         file = File(context.applicationContext.filesDir, "main_stall.log")
         lastRespondedAt = SystemClock.uptimeMillis()
         mainHandler.post(ping)
-        executor.scheduleWithFixedDelay({ tick() }, 0L, SAMPLE_MS, TimeUnit.MILLISECONDS)
+        val exec =
+            Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "MainThreadWatchdog").apply { isDaemon = true }
+            }
+        executor = exec
+        exec.scheduleWithFixedDelay({ tick() }, 0L, SAMPLE_MS, TimeUnit.MILLISECONDS)
         AppLog.i(TAG, "started threshold=${THRESHOLD_MS}ms sample=${SAMPLE_MS}ms")
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!started) return
+        started = false
+        mainHandler.removeCallbacks(ping)
+        executor?.shutdownNow()
+        executor = null
     }
 
     private fun tick() {
@@ -83,7 +96,13 @@ object MainThreadWatchdog {
             appendStack(sb, t, st)
         }
         sb.append("================ END STALL ================\n")
-        runCatching { file?.appendText(sb.toString()) }
+        runCatching {
+            val target = file ?: return@runCatching
+            if (target.exists() && target.length() >= MAX_LOG_BYTES) {
+                target.writeText("")
+            }
+            target.appendText(sb.toString())
+        }
         runCatching { AppLog.w(TAG, "main stall ${gapMs}ms — stacks written to files/main_stall.log") }
     }
 
