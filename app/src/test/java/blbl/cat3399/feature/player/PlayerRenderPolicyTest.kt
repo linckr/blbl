@@ -40,4 +40,21 @@ class PlayerRenderPolicyTest {
         assertEquals(surface, resolveVodExoRenderView(surface, "ak30a5", 80, isLandscape = false))
         assertEquals(surface, resolveVodExoRenderView(surface, "tcl_m7642", 120, isLandscape = false))
     }
+
+    @Test fun quirkLookupNormalizesCaseAndWhitespace() {
+        assertEquals(
+            AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW,
+            resolveVodExoRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, " AK30A5 ", 120, isLandscape = true),
+        )
+        assertEquals(
+            AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
+            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, " TCL_M7642 "),
+        )
+    }
+
+    @Test fun danmakuOpacityLabelMarksSixtyPercentRecommendationOnly() {
+        assertEquals("0.60（建议大于0.6）", PlaybackSettingChoices.formatDanmakuOpacityLabel(0.6f))
+        assertEquals("0.80", PlaybackSettingChoices.formatDanmakuOpacityLabel(0.8f))
+        assertEquals("0.20", PlaybackSettingChoices.formatDanmakuOpacityLabel(0.2f))
+    }
 }
