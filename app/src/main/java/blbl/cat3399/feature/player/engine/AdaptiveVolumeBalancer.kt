@@ -1,8 +1,10 @@
 package blbl.cat3399.feature.player.engine
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** RMS approximation, not BS.1770 LUFS. Channels share gain to preserve stereo balance. */
 internal class AdaptiveVolumeBalancer {
@@ -13,6 +15,8 @@ internal class AdaptiveVolumeBalancer {
     private var maxBoostDb = 6.0
     private var targetDb = 0.0
     private var gainDb = 0.0
+    private var cachedGainDb = 0.0
+    private var cachedLinearGain = 1.0
     private var limiterGain = 1.0
     private var attackAlpha = 0.0
     private var releaseAlpha = 0.0
@@ -30,6 +34,8 @@ internal class AdaptiveVolumeBalancer {
         programEnergy = null
         targetDb = 0.0
         gainDb = 0.0
+        cachedGainDb = 0.0
+        cachedLinearGain = 1.0
         limiterGain = 1.0
     }
 
@@ -40,21 +46,28 @@ internal class AdaptiveVolumeBalancer {
             // Silence must not train the controller to amplify the noise floor.
             if (average > 1e-5) {
                 val previous = programEnergy
-                val integrationAlpha = 1.0 - exp(-0.1 / 3.0)
-                val measured = if (previous == null) average else previous + integrationAlpha * (average - previous)
+                val measured = if (previous == null) average else previous + INTEGRATION_ALPHA * (average - previous)
                 programEnergy = measured
                 targetDb = (-20.0 - 10.0 * log10(measured)).coerceIn(-16.0, maxBoostDb)
             }
             frames = 0
             energy = 0.0
         }
-        val alpha = if (targetDb < gainDb) attackAlpha else releaseAlpha
-        gainDb += alpha * (targetDb - gainDb)
-        val gain = 10.0.pow(gainDb / 20.0)
+        val deltaDb = targetDb - gainDb
+        if (deltaDb != 0.0) {
+            val alpha = if (deltaDb < 0.0) attackAlpha else releaseAlpha
+            gainDb += alpha * deltaDb
+            if (abs(gainDb - cachedGainDb) >= LINEAR_GAIN_RECALC_THRESHOLD_DB) {
+                cachedGainDb = gainDb
+                cachedLinearGain = 10.0.pow(gainDb / 20.0)
+            }
+        }
+        val gain = cachedLinearGain
         val boostedPeak = peak * gain
         // Linked fast compressor above -6 dBFS; recover smoothly after transient peaks.
+        // x^0.25 == sqrt(sqrt(x)), avoiding expensive transcendentals on the audio hot path.
         val required = if (boostedPeak > KNEE) {
-            minOf(CEILING, KNEE * (boostedPeak / KNEE).pow(0.25)) / boostedPeak
+            minOf(CEILING, KNEE * sqrt(sqrt(boostedPeak / KNEE))) / boostedPeak
         } else 1.0
         limiterGain = if (required < limiterGain) required else limiterGain + limiterReleaseAlpha * (required - limiterGain)
         return gain * limiterGain
@@ -63,5 +76,7 @@ internal class AdaptiveVolumeBalancer {
     private companion object {
         const val KNEE = 0.5011872336 // -6 dBFS
         const val CEILING = 0.8912509381 // -1 dBFS sample peak, not true peak
+        const val LINEAR_GAIN_RECALC_THRESHOLD_DB = 0.01
+        val INTEGRATION_ALPHA = 1.0 - exp(-0.1 / 3.0)
     }
 }

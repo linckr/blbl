@@ -19,6 +19,7 @@ internal class VolumeBalanceAudioProcessor(level: AudioBalanceLevel = AudioBalan
     private var encoding = C.ENCODING_PCM_16BIT
     private var channels = 2
     private var sampleRate = 48_000
+    private var frameSamples = DoubleArray(2)
     private val resetGeneration = AtomicInteger(1)
     private var appliedResetGeneration = 0
 
@@ -35,6 +36,9 @@ internal class VolumeBalanceAudioProcessor(level: AudioBalanceLevel = AudioBalan
         encoding = inputAudioFormat.encoding
         channels = inputAudioFormat.channelCount
         sampleRate = inputAudioFormat.sampleRate
+        if (frameSamples.size < channels) {
+            frameSamples = DoubleArray(channels)
+        }
         return inputAudioFormat
     }
 
@@ -63,30 +67,43 @@ internal class VolumeBalanceAudioProcessor(level: AudioBalanceLevel = AudioBalan
             return
         }
         inputBuffer.order(ByteOrder.nativeOrder())
-        val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
-        val frameBytes = bytesPerSample * channels
+        val isFloat = encoding == C.ENCODING_PCM_FLOAT
+        val bytesPerSample = if (isFloat) 4 else 2
+        val chCount = channels
+        val invChannels = 1.0 / chCount
+        val frameBytes = bytesPerSample * chCount
+        val samples = frameSamples
         while (inputBuffer.remaining() >= frameBytes) {
-            val start = inputBuffer.position()
             var sumSquares = 0.0
             var peak = 0.0
-            repeat(channels) {
-                val sample = readSample(inputBuffer)
+            for (ch in 0 until chCount) {
+                val sample =
+                    if (isFloat) {
+                        val f = inputBuffer.float
+                        if (f.isFinite()) f.toDouble() else 0.0
+                    } else {
+                        inputBuffer.short * INV_SHORT_SCALE
+                    }
+                samples[ch] = sample
                 sumSquares += sample * sample
-                peak = maxOf(peak, abs(sample))
+                val magnitude = abs(sample)
+                if (magnitude > peak) peak = magnitude
             }
-            val gain = balancer.frameGain(sumSquares / channels, peak)
-            inputBuffer.position(start)
-            repeat(channels) {
-                val sample = (readSample(inputBuffer) * gain).coerceIn(-1.0, 1.0)
-                if (encoding == C.ENCODING_PCM_FLOAT) output.putFloat(sample.toFloat())
-                else output.putShort((sample * 32768.0).toInt().coerceIn(-32768, 32767).toShort())
+            val gain = balancer.frameGain(sumSquares * invChannels, peak)
+            for (ch in 0 until chCount) {
+                val scaled = (samples[ch] * gain).coerceIn(-1.0, 1.0)
+                if (isFloat) {
+                    output.putFloat(scaled.toFloat())
+                } else {
+                    output.putShort((scaled * 32768.0).toInt().coerceIn(-32768, 32767).toShort())
+                }
             }
         }
         // Media3 feeds complete PCM frames. Preserve unexpected trailing bytes.
         output.put(inputBuffer).flip()
     }
 
-    private fun readSample(buffer: ByteBuffer): Double =
-        if (encoding == C.ENCODING_PCM_FLOAT) buffer.float.toDouble().let { if (it.isFinite()) it else 0.0 }
-        else buffer.short / 32768.0
+    private companion object {
+        const val INV_SHORT_SCALE = 1.0 / 32768.0
+    }
 }
