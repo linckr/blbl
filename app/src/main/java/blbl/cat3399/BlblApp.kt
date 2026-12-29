@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.Build
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.log.CrashTracker
-import blbl.cat3399.core.log.MainThreadWatchdog
 import blbl.cat3399.core.log.MemoryProbe
 import blbl.cat3399.core.emote.ReplyEmotePanelRepository
 import blbl.cat3399.core.net.BiliClient
