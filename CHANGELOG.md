@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## 0.1.2（linckr/blbl 电视改造与稳定性加固，2026-12-29）
+
+### 电视端功能与体验改造
+1. 新增自适应 PCM 音量均衡（`AdaptiveVolumeBalancer` / `VolumeBalanceAudioProcessor`），并优化音频热路径（消除逐采样 `Math.pow` 与双重缓冲读取）
+2. 补全推荐与列表卡片的发布时间显示
+3. 支持首页、分类、直播、我的四组页面自定义显示顺序
+4. 优化侧栏多账号展示与一键切换，增加切号前会话探活及持久化失败三方原子回滚
+5. 视频详情页新增「稍后再看」按钮；点击视频/详情前增加网络可用性提示
+6. 滚动弹幕缓存绘制采用整数像素对齐并关闭二次双线性过滤，改善暗场拖影模糊；统一播放器与设置页弹幕透明度选项文案
+7. 应用内更新源切换为 `linckr/blbl` GitHub Releases，并按安装渠道筛选匹配 APK
+8. 新增可选 Gradle 参数 `-PenableDolbySoftwareDecoder=true`（默认关闭），按需集成 Jellyfin Media3 1.8.0 FFmpeg 扩展软解 AC-3 / E-AC-3
+
+### 可回退性、防泄漏与稳定性治理
+1. 收口机型渲染适配至声明式 `DevicePlaybackQuirks` 注册表（自动模式下 TCL `ak30a5` 横屏 4K/HDR 走 `SurfaceView`、非 4K/竖屏与 `tcl_m7642` 走 `TextureView`），并确保**用户手动选择的渲染视图始终优先**，随时可回退；同步修复动态切换渲染视图后触摸手势的宽高引用
+2. 拆开通用 HTTP 二进制请求校验与弹幕空分片处理：`BiliClient.getBytes` 默认严格校验 2xx，弹幕接口显式放行 HTTP 304 空体；新增 `DanmakuSegmentRetryPolicy` 对瞬时网络错误做有限次退避重试（`5s -> 15s`，最多 3 次）
+3. 解除 `PlayerPlaylistStore` 续页闭包对宿主 Fragment / Activity 的隐式引用，并补齐 `VideoDetailActivity` 退出时对自有 `playlistToken` 的回收
+4. 修复 `ExoPlayerEngine.release()` 遗留 `cache/blbl_seamless_dash_*.mpd` 临时文件与未清空监听器的问题；针对 `<= 3GB` 内存电视将回看缓冲由 50s 收紧至 15s
+5. 修复弹幕 `CacheManager` 清理时待回收队列未 `recycle` 与 `DanmakuPlayer` 跨线程移除 `Choreographer` 回调及自线程 `join` 问题；按堆内存自适应限制弹幕位图池上限，并在 Release 构建关闭 3 秒周期性 `DanmakuPerf` 日志
+6. 为 `ImageLoader` / `EmoteBitmapLoader` 接入 `Application.onTrimMemory` / `onLowMemory`、目标尺寸 `inSampleSize` 降采样解码、弱引用持有视图与共用 URL 规范化
+7. 为诊断工具 `MainThreadWatchdog` 增加 1MB 日志上限与 `stop()`，为 `MemoryProbe` 增加 `stop()`；对齐并补全全量单元测试（123 项全部通过，已在 Redmi `22081212C` 与 TCL `ak30a5` 电视实机验收）
+
 ## 0.1.29
 
 1. 增加直播SC显示

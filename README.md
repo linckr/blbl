@@ -44,30 +44,47 @@
 - Protobuf-lite
 - Material / RecyclerView / ViewPager2
 
-## 构建
+## 本 Fork（linckr/blbl）电视改造说明
+
+本仓库基于上游 `blbl-android` 针对 Android TV（含 2GB RAM 机型）做了体验增强与稳定性加固：
+
+- **播放器渲染与设备适配（`DevicePlaybackQuirks`）**：默认「自动（推荐）」模式下，TCL `ak30a5` 横屏 4K / HDR（`qn >= 120`）自动使用 `SurfaceView`，非 4K 与竖屏以及 TCL `tcl_m7642` 使用 `TextureView`；**手动选择的渲染视图始终优先保留**，可随时作为回退手段。
+- **音量均衡与热路径优化**：内置 PCM 自适应响度均衡与软限幅，优化音频线程计算与缓冲读取，降低低功耗电视 CPU 占用。
+- **杜比音频可选软解**：默认构建不包含 GPL-3.0 扩展；若目标电视未向 MediaCodec 暴露 AC-3 / E-AC-3 解码器，可在构建时按需附加 `-PenableDolbySoftwareDecoder=true` 启用 Jellyfin Media3 1.8.0 FFmpeg 软解（输出 PCM）。
+- **电视端交互增强**：推荐卡片补全发布时间、四组页面支持自定义显示顺序、侧栏多账号切换与失败回滚保护、详情页新增「稍后再看」按钮、断网前置提示、滚动弹幕整数像素对齐。
+- **低内存与防泄漏治理**：解耦全局播放列表闭包并补齐详情页 token 释放、`ExoPlayer` 释放时自动清理临时 `.mpd` 缓存、`<= 3GB` 内存设备自动收紧回看缓冲与弹幕位图池上限、接入 `onTrimMemory` 缓存裁切与图片降采样解码、严格区分 HTTP 错误与弹幕分片退避重试、Release 构建关闭周期性弹幕性能日志。
+
+## 更新源
+
+应用内更新检查指向本仓库 Releases：`https://github.com/linckr/blbl/releases`，仅匹配当前安装渠道 APK，不再访问上游内置直链。
+
+## 构建与测试
 
 环境要求：JDK 17，Android SDK（compileSdk 36）。
 
-调试包：
+运行全量单元测试与调试包（默认包名后缀 `.tvtest`）：
 
+```bash
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
-./gradlew assembleDebug
+
+可选启用本地自用杜比软解扩展（GPL-3.0）：
+
+```bash
+./gradlew :app:assembleDebug -PenableDolbySoftwareDecoder=true
 ```
 
 发布包（已开启 R8 混淆 + 资源压缩）：
 
-```
+```bash
 ./gradlew assembleRelease
 ```
 
 可选版本参数（本地或 CI）：
 
+```bash
+./gradlew assembleRelease -PversionName=0.1.2 -PversionCode=3
 ```
-./gradlew assembleRelease -PversionName=0.1.1 -PversionCode=2
-```
-
-## 临时更新方案
-**目前在代码中内置了国内环境可直接访问的直链,用于在测试阶段方便的覆盖更新,待后续稳定之后将会移除**,介意者请从release中下载action编译的安装包
 
 ## GitHub Actions
 
