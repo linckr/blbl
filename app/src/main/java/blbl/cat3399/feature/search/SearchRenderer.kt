@@ -607,15 +607,15 @@ class SearchRenderer internal constructor(
         viewContext.openVideoDetailFromPlaybackHandle(videoPlaybackHandle(), position)
     }
 
-    private fun videoPlaybackHandle() =
-        buildPagedVideoCardPlaybackHandle(
+    private fun videoPlaybackHandle(): blbl.cat3399.feature.video.VideoCardPlaybackHandle {
+        val keyword = state.query.trim()
+        val order = state.currentVideoOrder.apiValue
+        return buildPagedVideoCardPlaybackHandle(
             source = "Search",
             cardsProvider = videoAdapter::snapshot,
             nextCursorProvider = { state.videoPaging.snapshot().nextKey },
             hasMoreProvider = { !state.videoPaging.snapshot().endReached },
         ) { page ->
-            val keyword = state.query.trim()
-            val order = state.currentVideoOrder.apiValue
             val res = blbl.cat3399.core.api.BiliApi.searchVideo(keyword = keyword, page = page, order = order)
             val hasNextPage = res.pages > 0 && page < res.pages
             VideoCardPlaylistPage(
@@ -625,6 +625,7 @@ class SearchRenderer internal constructor(
                 canAdvance = hasNextPage && res.items.isNotEmpty(),
             )
         }
+    }
 
     fun onShown() {
         // When SearchFragment is hidden via FragmentTransaction.hide(), it stays resumed.

@@ -751,18 +751,6 @@ class UpDetailActivity : BaseActivity() {
         loadMoreSectionVideos(section = latest, state = state)
     }
 
-    private data class SectionArchivesParsedPage(
-        val totalCount: Int?,
-        val videos: List<VideoCard>,
-    )
-
-    private fun List<VideoCard>.withOwnerFallback(ownerFallback: String): List<VideoCard> {
-        if (ownerFallback.isBlank()) return this
-        return map { card ->
-            if (card.ownerName.isBlank()) card.copy(ownerName = ownerFallback) else card
-        }
-    }
-
     private fun VideoCollectionSection.toUpDetailSection(ownerFallback: String): UpDetailSection =
         UpDetailSection(
             kind =
@@ -775,17 +763,6 @@ class UpDetailActivity : BaseActivity() {
             totalCount = totalCount,
             videos = items.withOwnerFallback(ownerFallback),
         )
-
-    private fun sectionArchivesPage(
-        total: Int,
-        videos: List<VideoCard>,
-        ownerFallback: String,
-    ): SectionArchivesParsedPage {
-        return SectionArchivesParsedPage(
-            totalCount = total.takeIf { it > 0 },
-            videos = videos.withOwnerFallback(ownerFallback),
-        )
-    }
 
     private fun appendVideosToSectionInMemory(sectionStableId: String, videos: List<VideoCard>): UpDetailSection? {
         if (videos.isEmpty()) return null
@@ -1157,15 +1134,16 @@ class UpDetailActivity : BaseActivity() {
         return true
     }
 
-    private fun archivePlaybackHandle() =
-        buildPagedVideoCardPlaybackHandle(
-            source = "UpDetail:$mid:archive",
+    private fun archivePlaybackHandle(): blbl.cat3399.feature.video.VideoCardPlaybackHandle {
+        val targetMid = mid
+        return buildPagedVideoCardPlaybackHandle(
+            source = "UpDetail:$targetMid:archive",
             cardsProvider = archiveAdapter::snapshot,
             nextCursorProvider = { archiveNextPage },
             hasMoreProvider = { !archiveEndReached },
         ) { pageNum ->
             val targetPage = pageNum.coerceAtLeast(1)
-            val page = BiliApi.spaceArcSearchPage(mid = mid, pn = targetPage, ps = 30)
+            val page = BiliApi.spaceArcSearchPage(mid = targetMid, pn = targetPage, ps = 30)
             VideoCardPlaylistPage(
                 cards = page.items,
                 nextCursor = targetPage + 1,
@@ -1173,6 +1151,7 @@ class UpDetailActivity : BaseActivity() {
                 canAdvance = page.hasMore && page.items.isNotEmpty(),
             )
         }
+    }
 
     private fun buildSectionPlaybackHandle(section: UpDetailSection) =
         buildVideoCardPlaybackHandle(
@@ -1187,7 +1166,11 @@ class UpDetailActivity : BaseActivity() {
         cards: List<VideoCard>,
     ): PlayerPlaylistContinuation? {
         val state = sectionPagingStates[section.stableId] ?: return null
-        val pageSize = if (section.kind == UpDetailSectionKind.SEASON) 30 else 20
+        val targetMid = mid
+        val sectionKind = section.kind
+        val sectionId = section.id
+        val fallbackTotalCount = state.totalCount
+        val pageSize = if (sectionKind == UpDetailSectionKind.SEASON) 30 else 20
         val ownerFallback = binding.tvName.text?.toString().orEmpty().trim()
         return buildFreshVideoCardPlaylistContinuation(
             seedCards = cards,
@@ -1197,12 +1180,12 @@ class UpDetailActivity : BaseActivity() {
         ) { pageNum ->
             val safePageNum = pageNum.coerceAtLeast(1)
             val parsedPage =
-                when (section.kind) {
+                when (sectionKind) {
                     UpDetailSectionKind.SEASON -> {
                         val page =
                             BiliApi.ugcSeasonArchives(
-                                mid = mid,
-                                seasonId = section.id,
+                                mid = targetMid,
+                                seasonId = sectionId,
                                 pageNum = safePageNum,
                                 pageSize = pageSize,
                                 sortReverse = false,
@@ -1216,8 +1199,8 @@ class UpDetailActivity : BaseActivity() {
                     UpDetailSectionKind.SERIES -> {
                         val page =
                             BiliApi.seriesArchives(
-                                mid = mid,
-                                seriesId = section.id,
+                                mid = targetMid,
+                                seriesId = sectionId,
                                 pageNum = safePageNum,
                                 pageSize = pageSize,
                                 sort = "desc",
@@ -1230,7 +1213,7 @@ class UpDetailActivity : BaseActivity() {
                         )
                     }
                 }
-            val totalCount = parsedPage.totalCount ?: state.totalCount
+            val totalCount = parsedPage.totalCount ?: fallbackTotalCount
             val hasMore =
                 totalCount?.let { safePageNum * pageSize < it }
                     ?: (parsedPage.videos.size >= pageSize)
@@ -1288,5 +1271,28 @@ class UpDetailActivity : BaseActivity() {
         const val EXTRA_SIGN: String = "sign"
         private const val ACTIVITY_STACK_GROUP: String = "player_up_flow"
         private const val ACTIVITY_STACK_MAX_DEPTH: Int = 3
+
+        private data class SectionArchivesParsedPage(
+            val totalCount: Int?,
+            val videos: List<VideoCard>,
+        )
+
+        private fun List<VideoCard>.withOwnerFallback(ownerFallback: String): List<VideoCard> {
+            if (ownerFallback.isBlank()) return this
+            return map { card ->
+                if (card.ownerName.isBlank()) card.copy(ownerName = ownerFallback) else card
+            }
+        }
+
+        private fun sectionArchivesPage(
+            total: Int,
+            videos: List<VideoCard>,
+            ownerFallback: String,
+        ): SectionArchivesParsedPage {
+            return SectionArchivesParsedPage(
+                totalCount = total.takeIf { it > 0 },
+                videos = videos.withOwnerFallback(ownerFallback),
+            )
+        }
     }
 }

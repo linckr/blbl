@@ -320,15 +320,16 @@ class RegionDetailActivity : BaseActivity() {
         openVideoDetailFromPlaybackHandle(playbackHandle(), position)
     }
 
-    private fun playbackHandle() =
-        buildPagedVideoCardPlaybackHandle(
-            source = "RegionDetail:$rid",
+    private fun playbackHandle(): blbl.cat3399.feature.video.VideoCardPlaybackHandle {
+        val targetRid = rid
+        return buildPagedVideoCardPlaybackHandle(
+            source = "RegionDetail:$targetRid",
             cardsProvider = adapter::snapshot,
             nextCursorProvider = { page },
             hasMoreProvider = { !endReached },
         ) { targetPage ->
             val pageNum = targetPage.coerceAtLeast(1)
-            val res = BiliApi.regionRankPage(rid = rid, pn = pageNum, ps = 24)
+            val res = BiliApi.regionRankPage(rid = targetRid, pn = pageNum, ps = 24)
             VideoCardPlaylistPage(
                 cards = res.items,
                 nextCursor = pageNum + 1,
@@ -336,6 +337,7 @@ class RegionDetailActivity : BaseActivity() {
                 canAdvance = res.hasMore && res.items.isNotEmpty(),
             )
         }
+    }
 
     companion object {
         const val EXTRA_RID: String = "rid"

@@ -79,6 +79,7 @@ internal fun Context.buildVideoDetailIntent(
     card: VideoCard,
     playlistToken: String? = null,
     playlistIndex: Int? = null,
+    playlistTokenOwned: Boolean = false,
 ): Intent {
     return Intent(this, VideoDetailActivity::class.java)
         .putExtra(VideoDetailActivity.EXTRA_BVID, card.bvid)
@@ -91,7 +92,12 @@ internal fun Context.buildVideoDetailIntent(
             card.ownerFace?.takeIf { it.isNotBlank() }?.let { putExtra(VideoDetailActivity.EXTRA_OWNER_AVATAR, it) }
             card.ownerMid?.takeIf { it > 0L }?.let { putExtra(VideoDetailActivity.EXTRA_OWNER_MID, it) }
         }
-        .apply { playlistToken?.let { putExtra(VideoDetailActivity.EXTRA_PLAYLIST_TOKEN, it) } }
+        .apply {
+            playlistToken?.let {
+                putExtra(VideoDetailActivity.EXTRA_PLAYLIST_TOKEN, it)
+                if (playlistTokenOwned) putExtra(VideoDetailActivity.EXTRA_PLAYLIST_TOKEN_OWNED, true)
+            }
+        }
         .apply { playlistIndex?.let { putExtra(VideoDetailActivity.EXTRA_PLAYLIST_INDEX, it) } }
 }
 
@@ -177,7 +183,14 @@ internal fun Context.openVideoDetailFromPlaybackSource(
     }
     val safePosition = position.coerceIn(0, cards.lastIndex)
     val token = playbackSource.buildPlaylistToken(index = safePosition) ?: return
-    startActivity(buildVideoDetailIntent(cards[safePosition], playlistToken = token, playlistIndex = safePosition))
+    startActivity(
+        buildVideoDetailIntent(
+            cards[safePosition],
+            playlistToken = token,
+            playlistIndex = safePosition,
+            playlistTokenOwned = true,
+        ),
+    )
 }
 
 internal fun Context.openPlayerFromPlaybackHandle(

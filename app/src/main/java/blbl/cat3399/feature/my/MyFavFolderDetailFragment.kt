@@ -287,15 +287,16 @@ class MyFavFolderDetailFragment : Fragment(), RefreshKeyHandler {
         requireContext().openVideoDetailFromPlaybackHandle(playbackHandle(), position)
     }
 
-    private fun playbackHandle() =
-        buildPagedVideoCardPlaybackHandle(
-            source = "MyFavFolderDetail:$mediaId",
+    private fun playbackHandle(): blbl.cat3399.feature.video.VideoCardPlaybackHandle {
+        val targetMediaId = mediaId
+        return buildPagedVideoCardPlaybackHandle(
+            source = "MyFavFolderDetail:$targetMediaId",
             cardsProvider = adapter::snapshot,
             nextCursorProvider = { page },
             hasMoreProvider = { !endReached },
         ) { targetPage ->
             val pageNum = targetPage.coerceAtLeast(1)
-            val res = BiliApi.favFolderResources(mediaId = mediaId, pn = pageNum, ps = 20)
+            val res = BiliApi.favFolderResources(mediaId = targetMediaId, pn = pageNum, ps = 20)
             VideoCardPlaylistPage(
                 cards = res.items,
                 nextCursor = pageNum + 1,
@@ -303,6 +304,7 @@ class MyFavFolderDetailFragment : Fragment(), RefreshKeyHandler {
                 canAdvance = res.hasMore && res.items.isNotEmpty(),
             )
         }
+    }
 
     companion object {
         private const val ARG_MEDIA_ID = "media_id"

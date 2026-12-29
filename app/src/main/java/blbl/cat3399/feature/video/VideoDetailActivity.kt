@@ -92,6 +92,7 @@ class VideoDetailActivity : BaseActivity() {
     private var tags: List<VideoTag> = emptyList()
 
     private var playlistToken: String? = null
+    private var playlistTokenOwned: Boolean = false
     private var playlistIndex: Int? = null
 
     private var currentParts: List<PlayerPlaylistItem> = emptyList()
@@ -128,6 +129,7 @@ class VideoDetailActivity : BaseActivity() {
         cid = intent.getLongExtra(EXTRA_CID, -1L).takeIf { it > 0L }
         aid = intent.getLongExtra(EXTRA_AID, -1L).takeIf { it > 0L }
         playlistToken = intent.getStringExtra(EXTRA_PLAYLIST_TOKEN)?.trim()?.takeIf { it.isNotBlank() }
+        playlistTokenOwned = playlistToken != null && intent.getBooleanExtra(EXTRA_PLAYLIST_TOKEN_OWNED, false)
         playlistIndex = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, -1).takeIf { it >= 0 }
 
         title = intent.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotBlank() }
@@ -203,6 +205,10 @@ class VideoDetailActivity : BaseActivity() {
         commentsPopupHandle = null
         commentsPopupController = null
         commentsPopupImageViewerController = null
+        if (playlistTokenOwned) {
+            playlistTokenOwned = false
+            playlistToken?.let(PlayerPlaylistStore::remove)
+        }
         ActivityStackLimiter.unregister(group = ACTIVITY_STACK_GROUP, activity = this)
         super.onDestroy()
     }
@@ -541,6 +547,7 @@ class VideoDetailActivity : BaseActivity() {
             return
         }
 
+        playlistTokenOwned = false
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(PlayerActivity.EXTRA_BVID, safeBvid)
@@ -707,6 +714,7 @@ class VideoDetailActivity : BaseActivity() {
         const val EXTRA_OWNER_AVATAR: String = "owner_avatar"
         const val EXTRA_OWNER_MID: String = "owner_mid"
         const val EXTRA_PLAYLIST_TOKEN: String = "playlist_token"
+        const val EXTRA_PLAYLIST_TOKEN_OWNED: String = "playlist_token_owned"
         const val EXTRA_PLAYLIST_INDEX: String = "playlist_index"
 
         private const val ACTIVITY_STACK_GROUP: String = "video_detail_flow"

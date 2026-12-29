@@ -249,15 +249,8 @@ class TagDetailActivity : BaseActivity() {
         }
     }
 
-    private suspend fun fetchSearchPage(page: Int): BiliApi.HasMorePage<VideoCard> {
-        val keyword = tagName.trim()
-        if (keyword.isBlank()) {
-            return BiliApi.HasMorePage(items = emptyList(), page = page.coerceAtLeast(1), hasMore = false, total = 0)
-        }
-        val res = BiliApi.searchVideo(keyword = keyword, page = page, order = "totalrank")
-        val hasMore = res.items.isNotEmpty() && res.pages > 0 && res.page < res.pages
-        return BiliApi.HasMorePage(items = res.items, page = res.page, hasMore = hasMore, total = res.total)
-    }
+    private suspend fun fetchSearchPage(page: Int): BiliApi.HasMorePage<VideoCard> =
+        fetchTagSearchPage(keyword = tagName.trim(), page = page)
 
     private fun maybeFocusFirstItem() {
         if (!pendingFocusFirstItem) return
@@ -275,14 +268,15 @@ class TagDetailActivity : BaseActivity() {
         openVideoDetailFromPlaybackHandle(playbackHandle(), position)
     }
 
-    private fun playbackHandle() =
-        buildPagedVideoCardPlaybackHandle(
-            source = "TagDetail:search:$tagName",
+    private fun playbackHandle(): blbl.cat3399.feature.video.VideoCardPlaybackHandle {
+        val keyword = tagName.trim()
+        return buildPagedVideoCardPlaybackHandle(
+            source = "TagDetail:search:$keyword",
             cardsProvider = adapter::snapshot,
             nextCursorProvider = { page },
             hasMoreProvider = { !endReached },
         ) { targetPage ->
-            val res = fetchSearchPage(page = targetPage)
+            val res = fetchTagSearchPage(keyword = keyword, page = targetPage)
             VideoCardPlaylistPage(
                 cards = res.items,
                 nextCursor = targetPage + 1,
@@ -290,6 +284,7 @@ class TagDetailActivity : BaseActivity() {
                 canAdvance = res.hasMore && res.items.isNotEmpty(),
             )
         }
+    }
 
     private fun openUpDetailFromVideoCard(card: VideoCard) {
         val mid = card.ownerMid?.takeIf { it > 0L }
@@ -348,4 +343,13 @@ class TagDetailActivity : BaseActivity() {
     companion object {
         const val EXTRA_TAG_NAME: String = "tag_name"
     }
+}
+
+private suspend fun fetchTagSearchPage(keyword: String, page: Int): BiliApi.HasMorePage<VideoCard> {
+    if (keyword.isBlank()) {
+        return BiliApi.HasMorePage(items = emptyList(), page = page.coerceAtLeast(1), hasMore = false, total = 0)
+    }
+    val res = BiliApi.searchVideo(keyword = keyword, page = page, order = "totalrank")
+    val hasMore = res.items.isNotEmpty() && res.pages > 0 && res.page < res.pages
+    return BiliApi.HasMorePage(items = res.items, page = res.page, hasMore = hasMore, total = res.total)
 }
