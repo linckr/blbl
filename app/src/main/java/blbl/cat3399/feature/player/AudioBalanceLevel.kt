@@ -6,14 +6,14 @@ internal enum class AudioBalanceLevel(
     val prefValue: String,
     val label: String,
 ) {
-    Off(AppPrefs.PLAYER_AUDIO_BALANCE_OFF, "关"),
-    Low(AppPrefs.PLAYER_AUDIO_BALANCE_LOW, "低"),
-    Medium(AppPrefs.PLAYER_AUDIO_BALANCE_MEDIUM, "中"),
-    High(AppPrefs.PLAYER_AUDIO_BALANCE_HIGH, "高"),
+    Off(AppPrefs.PLAYER_AUDIO_BALANCE_OFF, "关闭"),
+    Low(AppPrefs.PLAYER_AUDIO_BALANCE_LOW, "轻度"),
+    Medium(AppPrefs.PLAYER_AUDIO_BALANCE_MEDIUM, "标准"),
+    High(AppPrefs.PLAYER_AUDIO_BALANCE_HIGH, "强"),
     ;
 
     companion object {
-        val ordered: List<AudioBalanceLevel> = listOf(Off, Low, Medium, High)
+        val ordered: List<AudioBalanceLevel> = listOf(Off, Medium, High, Low)
 
         fun fromPrefValue(value: String): AudioBalanceLevel {
             return when (value.trim()) {

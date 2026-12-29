@@ -133,7 +133,8 @@ object ApkUpdateFlow {
             activity.lifecycleScope.launch {
                 try {
                     val currentVersion = BuildConfig.VERSION_NAME
-                    val latestVersion = latestVersionHint ?: ApkUpdater.fetchLatestUpdate().versionName
+                    val resolvedUpdate = if (latestVersionHint == null) ApkUpdater.fetchLatestUpdate() else null
+                    val latestVersion = latestVersionHint ?: resolvedUpdate!!.versionName
                     val isNewer = ApkUpdater.isRemoteNewer(latestVersion, currentVersion)
                     onResolved?.invoke(latestVersion, isNewer)
                     if (!isNewer && apkUrl == null) {
@@ -149,7 +150,7 @@ object ApkUpdateFlow {
                     val apkFile =
                         ApkUpdater.downloadApkToCache(
                             context = activity,
-                            url = apkUrl ?: latestVersionHint?.let(ApkUpdater::apkUrlFor) ?: ApkUpdater.TEST_APK_URL,
+                            url = apkUrl ?: resolvedUpdate?.apkUrl ?: latestVersionHint?.let(ApkUpdater::apkUrlFor) ?: ApkUpdater.TEST_APK_URL,
                         ) { dlState ->
                             when (dlState) {
                                 ApkUpdater.Progress.Connecting -> {

@@ -317,6 +317,7 @@ internal object PlayerCustomShortcutsStore {
                 if (codec.isBlank()) return null
                 val normalized =
                     when (codec.uppercase()) {
+                        "AUTO" -> "AUTO"
                         "AVC" -> "AVC"
                         "HEVC" -> "HEVC"
                         "AV1" -> "AV1"

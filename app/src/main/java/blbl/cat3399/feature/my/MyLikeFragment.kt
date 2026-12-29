@@ -180,15 +180,17 @@ class MyLikeFragment : Fragment(), MyTabSwitchFocusTarget, RefreshKeyHandler {
 
         val recycler = binding.recycler
         recycler.postIfAlive(isAlive = { _binding != null }) {
-            val vh = recycler.findViewHolderForAdapterPosition(0)
+            // Enter from the tab strip: stay on a visible cell instead of jumping to the top.
+            val target = blbl.cat3399.core.ui.firstVisibleAdapterPosition(recycler)
+            val vh = recycler.findViewHolderForAdapterPosition(target)
             if (vh != null) {
                 vh.itemView.requestFocus()
                 pendingFocusFirstItemFromTabSwitch = false
                 return@postIfAlive
             }
-            recycler.scrollToPosition(0)
+            recycler.scrollToPosition(target)
             recycler.postIfAlive(isAlive = { _binding != null }) {
-                recycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() ?: recycler.requestFocus()
+                recycler.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() ?: recycler.requestFocus()
                 pendingFocusFirstItemFromTabSwitch = false
             }
         }

@@ -96,6 +96,7 @@ internal data class DashTrackInfo(
 )
 
 internal data class PlaybackConstraints(
+    val excludedVideoTracks: Set<Pair<Int, Int>> = emptySet(),
     val allowDolbyVision: Boolean = true,
     val allowDolbyAudio: Boolean = true,
     val allowFlacAudio: Boolean = true,

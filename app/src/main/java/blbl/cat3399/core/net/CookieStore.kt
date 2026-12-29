@@ -18,13 +18,29 @@ class CookieStore(
         context.getSharedPreferences("blbl_cookie_store", Context.MODE_PRIVATE)
 
     private val store: ConcurrentHashMap<String, MutableList<Cookie>> = ConcurrentHashMap()
+    @Volatile internal var sessionGeneration: Long = 0
+        private set
+    private val requestGeneration = ThreadLocal<Long>()
+
+    internal fun <T> forSession(generation: Long, call: () -> T): T {
+        val previous = requestGeneration.get()
+        requestGeneration.set(generation)
+        try {
+            return call()
+        } finally {
+            if (previous == null) requestGeneration.remove() else requestGeneration.set(previous)
+        }
+    }
+
+    private fun isCurrentRequest(): Boolean = requestGeneration.get()?.let { it == sessionGeneration } ?: true
 
     init {
         loadFromDisk()
     }
 
+    @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (cookies.isEmpty()) return
+        if (cookies.isEmpty() || !isCurrentRequest()) return
         for (cookie in cookies) {
             val key = cookie.domain
             val list = (store[key] ?: mutableListOf()).toMutableList()
@@ -36,7 +52,9 @@ class CookieStore(
         AppLog.d("CookieStore", "saveFromResponse host=${url.host} +${cookies.size}")
     }
 
+    @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        if (!isCurrentRequest()) return emptyList()
         val now = System.currentTimeMillis()
         val list = store.values.flatten().filter { it.expiresAt >= now && it.matches(url) }
         if (list.isNotEmpty()) AppLog.v("CookieStore", "loadForRequest host=${url.host} cookies=${list.size}")
@@ -94,7 +112,9 @@ class CookieStore(
         persistToDisk()
     }
 
+    @Synchronized
     fun clearAll() {
+        sessionGeneration++
         store.clear()
         prefs.edit().clear().apply()
     }
@@ -103,11 +123,13 @@ class CookieStore(
         return buildJsonRoot(includeExpired = includeExpired)
     }
 
+    @Synchronized
     fun replaceAllFromJson(
         root: JSONObject,
         sync: Boolean = false,
     ) {
         val parsed = parseJsonRoot(root)
+        sessionGeneration++
         store.clear()
         store.putAll(parsed)
         persistToDisk(sync = sync)
@@ -158,6 +180,13 @@ class CookieStore(
             if (arr.length() > 0) root.put(host, arr)
         }
         return root
+    }
+
+    internal fun sessionCookieHeaderFromSnapshot(root: JSONObject, url: HttpUrl): String? {
+        val now = System.currentTimeMillis()
+        val matching = parseJsonRoot(root).values.flatten().filter { it.expiresAt >= now && it.matches(url) }
+        if (matching.none { it.name == "SESSDATA" }) return null
+        return matching.sortedByDescending { it.path.length }.joinToString("; ") { "${it.name}=${it.value}" }
     }
 
     private fun parseJsonRoot(root: JSONObject): ConcurrentHashMap<String, MutableList<Cookie>> {

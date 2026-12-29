@@ -343,6 +343,8 @@ internal object PlayerPlaylistStore {
         return store[token]
     }
 
+    fun count(): Int = store.size
+
     fun updateIndex(token: String, index: Int) {
         if (token.isBlank()) return
         val p = store[token] ?: return

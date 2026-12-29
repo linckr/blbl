@@ -7,6 +7,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import androidx.core.view.isVisible
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import blbl.cat3399.R
 import blbl.cat3399.core.image.ImageLoader
@@ -18,6 +20,8 @@ import blbl.cat3399.core.ui.setDpadItemKeyHandler
 import blbl.cat3399.core.util.Format
 import blbl.cat3399.databinding.ItemVideoCardBinding
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class VideoCardAdapter(
     private val onClick: (VideoCard, Int) -> Unit,
@@ -122,6 +126,21 @@ class VideoCardAdapter(
             overlayUi = currentOverlayUi(item, position),
             actionDelegate = actionDelegate,
         )
+    }
+
+    override fun onViewAttachedToWindow(holder: Vh) {
+        super.onViewAttachedToWindow(holder)
+        holder.loadMissingPublicationDate()
+    }
+
+    override fun onViewDetachedFromWindow(holder: Vh) {
+        holder.cancelPublicationDateLoad()
+        super.onViewDetachedFromWindow(holder)
+    }
+
+    override fun onViewRecycled(holder: Vh) {
+        holder.cancelPublicationDateLoad()
+        super.onViewRecycled(holder)
     }
 
     override fun getItemCount(): Int = items.size
@@ -282,6 +301,25 @@ class VideoCardAdapter(
         private val isOverlayExpanded: (VideoCard) -> Boolean,
     ) : RecyclerView.ViewHolder(binding.root) {
         private var pointerDownForLongClick: Boolean = false
+        private var dateLoadJob: Job? = null
+        private var dateBoundItem: VideoCard? = null
+
+        fun cancelPublicationDateLoad() { dateLoadJob?.cancel(); dateLoadJob = null }
+
+        fun loadMissingPublicationDate() {
+            val card = dateBoundItem ?: return
+            // WEB cards already carry pubdate. Only APP video cards need a detail lookup.
+            if (card.pubDate != null || card.bvid.isNotBlank() || card.aid == null || card.coverLeftBottomText != null) return
+            if (dateLoadJob?.isActive == true) return
+            val owner = binding.root.findViewTreeLifecycleOwner() ?: return
+            dateLoadJob = owner.lifecycleScope.launch {
+                val date = videoPublicationDates.get(card) ?: return@launch
+                if (dateBoundItem !== card) return@launch
+                binding.tvPubdate.text = Format.cardPubDateText(date)
+                binding.tvPubdate.isVisible = binding.tvPubdate.text.isNotBlank()
+                binding.llSubtitle.isVisible = binding.tvSubtitle.isVisible || binding.tvPubdate.isVisible
+            }
+        }
 
         init {
             applyFixedSizing()
@@ -294,6 +332,8 @@ class VideoCardAdapter(
             overlayUi: ActionOverlayUi?,
             actionDelegate: VideoCardActionDelegate?,
         ) {
+            cancelPublicationDateLoad()
+            dateBoundItem = item
             applyFixedSizing()
 
             binding.root.isSelected = isSelected?.invoke(item, position) == true
@@ -315,12 +355,13 @@ class VideoCardAdapter(
                 item.pubDateText
                     ?: if (item.ownerName.isBlank()) "" else "UP ${item.ownerName}"
             binding.tvSubtitle.text = subtitleText
-            val pubDateText = item.pubDate?.let { Format.pubDateText(it) }.orEmpty()
+            val pubDateText = item.pubDate?.let { Format.cardPubDateText(it) }.orEmpty()
             binding.tvPubdate.text = pubDateText
             val showSubtitleRow = !isEpisodeStyleCard && (subtitleText.isNotBlank() || pubDateText.isNotBlank())
             binding.llSubtitle.isVisible = showSubtitleRow
             binding.tvSubtitle.isVisible = showSubtitleRow && subtitleText.isNotBlank()
             binding.tvPubdate.isVisible = showSubtitleRow && pubDateText.isNotBlank()
+            if (binding.root.isAttachedToWindow) loadMissingPublicationDate()
 
             val showDuration = !isEpisodeStyleCard && watchProgressUi == null && item.durationSec > 0
             binding.tvDuration.isVisible = showDuration

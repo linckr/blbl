@@ -27,6 +27,9 @@ object ImageLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    /** Current cache footprint in bytes (LruCache sized by byteCount). Used by MemoryProbe. */
+    fun cacheBytes(): Int = cache.size()
+
     fun loadInto(view: ImageView, url: String?) {
         val normalized = normalizeImageUrl(url)
 

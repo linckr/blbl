@@ -331,7 +331,7 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putInt(KEY_PLAYER_PREFERRED_QN_PORTRAIT, value).apply()
 
     var playerPreferredCodec: String
-        get() = prefs.getString(KEY_PLAYER_CODEC, "AVC") ?: "AVC"
+        get() = prefs.getString(KEY_PLAYER_CODEC, "AUTO") ?: "AUTO"
         set(value) = prefs.edit().putString(KEY_PLAYER_CODEC, value).apply()
 
     var playerSeamlessQualitySwitchEnabled: Boolean
@@ -340,25 +340,27 @@ class AppPrefs(context: Context) {
 
     var playerRenderViewType: String
         get() {
-            val raw = prefs.getString(KEY_PLAYER_RENDER_VIEW, PLAYER_RENDER_VIEW_SURFACE_VIEW) ?: PLAYER_RENDER_VIEW_SURFACE_VIEW
+            val raw = prefs.getString(KEY_PLAYER_RENDER_VIEW, PLAYER_RENDER_VIEW_AUTO) ?: PLAYER_RENDER_VIEW_AUTO
             val v = raw.trim()
             return when (v) {
+                PLAYER_RENDER_VIEW_AUTO,
                 PLAYER_RENDER_VIEW_SURFACE_VIEW,
                 PLAYER_RENDER_VIEW_TEXTURE_VIEW,
                 -> v
 
-                else -> PLAYER_RENDER_VIEW_SURFACE_VIEW
+                else -> PLAYER_RENDER_VIEW_AUTO
             }
         }
         set(value) {
             val v = value.trim()
             val normalized =
                 when (v) {
+                    PLAYER_RENDER_VIEW_AUTO,
                     PLAYER_RENDER_VIEW_SURFACE_VIEW,
                     PLAYER_RENDER_VIEW_TEXTURE_VIEW,
                     -> v
 
-                    else -> PLAYER_RENDER_VIEW_SURFACE_VIEW
+                    else -> PLAYER_RENDER_VIEW_AUTO
                 }
             prefs.edit().putString(KEY_PLAYER_RENDER_VIEW, normalized).apply()
         }
@@ -1236,6 +1238,7 @@ class AppPrefs(context: Context) {
         const val DANMAKU_FONT_WEIGHT_NORMAL = "normal"
         const val DANMAKU_FONT_WEIGHT_BOLD = "bold"
 
+        const val PLAYER_RENDER_VIEW_AUTO = "auto"
         const val PLAYER_RENDER_VIEW_SURFACE_VIEW = "surface_view"
         const val PLAYER_RENDER_VIEW_TEXTURE_VIEW = "texture_view"
 

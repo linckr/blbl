@@ -6,6 +6,9 @@ import blbl.cat3399.core.net.CookieStore
 import blbl.cat3399.core.prefs.AppPrefs
 import org.json.JSONArray
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+internal const val ACCOUNT_NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
 
 class AccountSessionStore(
     context: Context,
@@ -31,6 +34,37 @@ class AccountSessionStore(
         val cookiesJson: JSONObject,
         val updatedAtMs: Long,
     )
+
+    internal class SwitchCandidate(
+        val id: String,
+        val mid: Long,
+        val name: String,
+        val currentAccountId: String?,
+        val updatedAtMs: Long,
+        val cookieHeader: String?,
+        val hasAppCredentials: Boolean,
+    )
+
+    @Synchronized
+    internal fun switchCandidate(id: String, cookies: CookieStore): SwitchCandidate? {
+        val target = readRecords().firstOrNull { it.id == id } ?: return null
+        return SwitchCandidate(
+            target.id, target.mid, target.name, activeAccountId(), target.updatedAtMs,
+            cookies.sessionCookieHeaderFromSnapshot(target.cookiesJson, ACCOUNT_NAV_URL.toHttpUrl()),
+            appCredentialsPresent(target),
+        )
+    }
+
+    private fun appCredentialsPresent(record: AccountRecord): Boolean =
+        record.credentialPrefsJson.optJSONObject("app_auth_session")?.optString("value")?.isNotBlank() == true
+
+    @Synchronized
+    internal fun activateVerifiedCandidate(candidate: SwitchCandidate, appPrefs: AppPrefs, cookies: CookieStore): AccountSummary? {
+        if (activeAccountId() != candidate.currentAccountId) return null
+        val target = readRecords().firstOrNull { it.id == candidate.id } ?: return null
+        if (target.mid != candidate.mid || target.updatedAtMs != candidate.updatedAtMs) return null
+        return switchToAccount(candidate.id, appPrefs, cookies)
+    }
 
     @Synchronized
     fun accounts(): List<AccountSummary> {
@@ -75,8 +109,19 @@ class AccountSessionStore(
                 }
                 ?: readRecords()
         val target = records.firstOrNull { it.id == targetId } ?: return null
-        restoreRecord(target, appPrefs = appPrefs, cookies = cookies)
-        writeRecords(records = records, activeId = target.id)
+        val previousPrefs = appPrefs.exportCredentialsSnapshotJson()
+        val previousCookies = cookies.exportSnapshotJson()
+        val previousRecords = readRecords()
+        try {
+            restoreRecord(target, appPrefs = appPrefs, cookies = cookies)
+            check(writeRecords(records = records, activeId = target.id)) { "保存账号切换失败" }
+        } catch (failure: Exception) {
+            // Each preference store commits separately. Restore all three on a partial save.
+            runCatching { appPrefs.replaceCredentialsFromSnapshotJson(previousPrefs) }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { cookies.replaceAllFromJson(previousCookies, sync = true) }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { check(writeRecords(previousRecords, currentId)) }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
         return target.toSummary(target.id)
     }
 
@@ -202,13 +247,13 @@ class AccountSessionStore(
     private fun writeRecords(
         records: List<AccountRecord>,
         activeId: String?,
-    ) {
+    ): Boolean {
         val validActiveId = activeId?.takeIf { id -> records.any { it.id == id } }
         val arr = JSONArray()
         records.sortedByDescending { it.updatedAtMs }.forEach { arr.put(it.toJson()) }
         val editor = prefs.edit().putString(KEY_ACCOUNTS, arr.toString())
         if (validActiveId == null) editor.remove(KEY_ACTIVE_ACCOUNT_ID) else editor.putString(KEY_ACTIVE_ACCOUNT_ID, validActiveId)
-        editor.commit()
+        return editor.commit()
     }
 
     private fun parseRecords(arr: JSONArray): List<AccountRecord> {

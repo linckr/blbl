@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.Build
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.log.CrashTracker
+import blbl.cat3399.core.log.MainThreadWatchdog
+import blbl.cat3399.core.log.MemoryProbe
 import blbl.cat3399.core.emote.ReplyEmotePanelRepository
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.net.WebCookieMaintainer
@@ -20,6 +22,9 @@ class BlblApp : Application() {
         instance = this
         AppLog.init(this)
         CrashTracker.install(this)
+        if (BuildConfig.DEBUG) {
+            runCatching { MemoryProbe.start(this) }
+        }
         AppLog.i(
             "Startup",
             "app=${BuildConfig.VERSION_NAME} api=${Build.VERSION.SDK_INT} device=${Build.MANUFACTURER} ${Build.MODEL} abi=${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}",

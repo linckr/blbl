@@ -20,8 +20,8 @@ android {
         applicationId = "blbl.cat3399"
         minSdk = 21
         targetSdk = 36
-        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = project.findProperty("versionName") as String? ?: "0.1.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 3
+        versionName = project.findProperty("versionName") as String? ?: "0.1.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -39,6 +39,8 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".tvtest"
+            versionNameSuffix = "-tvtest"
             isMinifyEnabled = false
         }
         release {
@@ -129,6 +131,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
+    // Opt-in local TV test: this Media3 1.8.0 extension is published under GPL-3.0.
+    if (providers.gradleProperty("enableDolbySoftwareDecoder").orNull == "true") {
+        implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
+    }
 
     implementation("com.google.protobuf:protobuf-javalite:3.25.5")
     implementation("io.grpc:grpc-okhttp:1.72.0")

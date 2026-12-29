@@ -341,13 +341,40 @@
             app:tint="?android:attr/textColorSecondary" />
     </com.google.android.material.card.MaterialCardView>
 
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/btn_watch_later"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="12dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:stateListAnimator="@animator/blbl_focus_scale"
+        app:cardBackgroundColor="@android:color/transparent"
+        app:cardCornerRadius="14dp"
+        app:cardElevation="0dp"
+        app:strokeColor="?attr/blblFocusStrokeColor"
+        app:strokeWidth="2dp"
+        app:layout_constraintBottom_toBottomOf="@id/btn_comments"
+        app:layout_constraintStart_toEndOf="@id/btn_comments"
+        app:layout_constraintTop_toTopOf="@id/btn_comments">
+
+        <ImageView
+            android:id="@+id/iv_watch_later"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/video_card_action_watch_later"
+            android:padding="10dp"
+            android:src="@drawable/ic_video_card_watch_later"
+            app:tint="?android:attr/textColorSecondary" />
+    </com.google.android.material.card.MaterialCardView>
+
     <androidx.constraintlayout.widget.Barrier
         android:id="@+id/barrier_play_row_end"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         app:barrierAllowsGoneWidgets="false"
         app:barrierDirection="end"
-        app:constraint_referenced_ids="btn_play,btn_like,btn_coin,btn_fav,btn_comments" />
+        app:constraint_referenced_ids="btn_play,btn_like,btn_coin,btn_fav,btn_comments,btn_watch_later" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_secondary"

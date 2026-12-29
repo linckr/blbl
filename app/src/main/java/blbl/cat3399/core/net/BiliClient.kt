@@ -2,6 +2,7 @@ package blbl.cat3399.core.net
 
 import android.content.Context
 import blbl.cat3399.core.account.AccountSessionStore
+import blbl.cat3399.core.account.ACCOUNT_NAV_URL
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.prefs.AppPrefs
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ object BiliClient {
         private set
 
     private lateinit var apiOkHttpNoCookies: OkHttpClient
+    private lateinit var accountProbeClient: OkHttpClient
 
     lateinit var cdnOkHttp: OkHttpClient
         private set
@@ -55,6 +57,8 @@ object BiliClient {
     @Volatile
     private var wbiKeys: WbiSigner.Keys? = null
 
+    private class RequestSession(val generation: Long)
+
     fun init(context: Context) {
         prefs = AppPrefs(context.applicationContext)
         accounts = AccountSessionStore(context.applicationContext)
@@ -62,6 +66,11 @@ object BiliClient {
         val dns = ipv4OnlyDns { prefs.ipv4OnlyEnabled }
         val baseClient = OkHttpClient.Builder()
             .cookieJar(cookies)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val generation = request.tag(RequestSession::class.java)?.generation ?: cookies.sessionGeneration
+                cookies.forSession(generation) { chain.proceed(request) }
+            }
             .dns(dns)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -90,6 +99,11 @@ object BiliClient {
             .build()
 
         apiOkHttpNoCookies = apiOkHttp.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+        accountProbeClient = apiOkHttpNoCookies.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
 
         cdnOkHttp = baseClient.newBuilder()
             .addInterceptor { chain ->
@@ -147,6 +161,35 @@ object BiliClient {
         accounts.clearAllAccountsAndCurrentSession(appPrefs = prefs, cookies = cookies)
     }
 
+    internal enum class AccountProbe { VALID, EXPIRED, UNAVAILABLE }
+
+    internal suspend fun probeAccount(candidate: AccountSessionStore.SwitchCandidate): AccountProbe {
+        val header = candidate.cookieHeader ?: return if (candidate.hasAppCredentials) {
+            AccountProbe.UNAVAILABLE
+        } else {
+            AccountProbe.EXPIRED
+        }
+        val request = Request.Builder().url(ACCOUNT_NAV_URL).header("Cookie", header).build()
+        val response = accountProbeClient.newCall(request).await()
+        val json = response.use {
+            if (!it.isSuccessful) return AccountProbe.UNAVAILABLE
+            withContext(Dispatchers.IO) { JSONObject(it.body?.string().orEmpty()) }
+        }
+        return when (json.optInt("code", Int.MIN_VALUE)) {
+            -101 -> AccountProbe.EXPIRED
+            0 -> {
+                val profile = json.optJSONObject("data") ?: return AccountProbe.UNAVAILABLE
+                when {
+                    !profile.has("isLogin") -> AccountProbe.UNAVAILABLE
+                    !profile.optBoolean("isLogin") -> AccountProbe.EXPIRED
+                    profile.optLong("mid") == candidate.mid -> AccountProbe.VALID
+                    else -> AccountProbe.UNAVAILABLE
+                }
+            }
+            else -> AccountProbe.UNAVAILABLE
+        }
+    }
+
     private fun clientFor(url: String, noCookies: Boolean = false): OkHttpClient {
         val host = runCatching { url.toHttpUrl().host }.getOrNull().orEmpty()
         return if (
@@ -177,7 +220,7 @@ object BiliClient {
         body: RequestBody? = null,
         noCookies: Boolean = false,
     ): StringResponse {
-        val reqBuilder = Request.Builder().url(url)
+        val reqBuilder = requestBuilder(url)
         for ((k, v) in headers) reqBuilder.header(k, v)
         when (method.uppercase()) {
             "GET" -> reqBuilder.get()
@@ -209,11 +252,15 @@ object BiliClient {
     }
 
     suspend fun getBytes(url: String, headers: Map<String, String> = emptyMap(), noCookies: Boolean = false): ByteArray {
-        val reqBuilder = Request.Builder().url(url)
+        val reqBuilder = requestBuilder(url)
         for ((k, v) in headers) reqBuilder.header(k, v)
         val res = clientFor(url, noCookies = noCookies).newCall(reqBuilder.build()).await()
         res.use { r ->
             val bytes = withContext(Dispatchers.IO) { r.body?.bytes() ?: ByteArray(0) }
+            // HTTP 304 ("not modified") is a normal empty answer for e.g. bilibili danmaku
+            // segment requests that have no data. Treat it as an empty success instead of an
+            // error so callers don't retry it in a tight loop.
+            if (r.code == 304) return bytes
             if (!r.isSuccessful) {
                 // Some networks/proxies may return unexpected non-2xx (e.g. 304) while still
                 // attaching a body; prefer using the body when available to avoid breaking flows
@@ -224,6 +271,9 @@ object BiliClient {
             return bytes
         }
     }
+
+    private fun requestBuilder(url: String): Request.Builder =
+        Request.Builder().url(url).tag(RequestSession::class.java, RequestSession(cookies.sessionGeneration))
 
     suspend fun ensureWbiKeys(): WbiSigner.Keys {
         val cached = wbiKeys

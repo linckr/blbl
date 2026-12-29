@@ -319,9 +319,7 @@ class LiveFragment : Fragment(), LiveGridTabSwitchFocusHost, BackPressHandler, L
         fun visibleTabs(prefs: AppPrefs, isLoggedIn: Boolean): List<LiveTab> {
             val available = availableTabs(isLoggedIn = isLoggedIn)
             val selectedKeys = prefs.mainLiveVisibleTabs
-            if (selectedKeys.isEmpty()) return available
-            val selected = selectedKeys.toSet()
-            return available.filter { it.key in selected }.ifEmpty { defaultVisibleTabs(isLoggedIn = isLoggedIn) }
+            return blbl.cat3399.core.prefs.orderedVisiblePages(available, selectedKeys, defaultVisibleTabs(isLoggedIn)) { it.key }
         }
 
         fun defaultVisibleTabs(isLoggedIn: Boolean): List<LiveTab> = availableTabs(isLoggedIn = isLoggedIn).take(1)

@@ -28,6 +28,9 @@ object EmoteBitmapLoader {
     private val inFlight: ConcurrentHashMap<String, Job> = ConcurrentHashMap()
     private val waiters: ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>> = ConcurrentHashMap()
 
+    /** Current emote cache footprint in bytes. Used by MemoryProbe. */
+    fun cacheBytes(): Int = synchronized(lock) { cache.size() }
+
     fun getCached(url: String): Bitmap? {
         val normalized = normalizeImageUrl(url) ?: return null
         if (normalized.isBlank()) return null

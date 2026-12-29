@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -26,13 +27,14 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 object ApkUpdater {
-    private const val DEBUG_APK_URL = "https://cat3399.top/blbl/blbl-latest-debug.apk"
-    private const val RELEASE_APK_URL = "https://cat3399.top/blbl/blbl-latest-release.apk"
-    private const val CHANGELOG_URL = "https://cat3399.top/blbl/CHANGELOG.md"
+    internal const val UPDATE_REPOSITORY = "linckr/blbl"
+    private const val RELEASES_URL = "https://api.github.com/repos/$UPDATE_REPOSITORY/releases?per_page=100"
+    private const val DEBUG_APK_URL = "https://github.com/$UPDATE_REPOSITORY/releases/latest/download/app-debug.apk"
+    private const val RELEASE_APK_URL = "https://github.com/$UPDATE_REPOSITORY/releases/latest/download/app-release.apk"
     val TEST_APK_URL: String
         get() = if (BuildConfig.DEBUG) DEBUG_APK_URL else RELEASE_APK_URL
     val TEST_CHANGELOG_URL: String
-        get() = CHANGELOG_URL
+        get() = RELEASES_URL
 
     private const val COOLDOWN_MS = 5_000L
 
@@ -85,6 +87,7 @@ object ApkUpdater {
         val versionName: String,
         val changelog: String,
         val versions: List<RemoteUpdate> = emptyList(),
+        val apkUrl: String? = null,
     ) {
         val displayChangelog: String
             get() = changelog.ifBlank { "暂无更新日志" }
@@ -129,6 +132,7 @@ object ApkUpdater {
             Request.Builder()
                 .url(url)
                 .header("Cache-Control", "no-cache")
+                .header("Accept", "application/vnd.github+json")
                 .get()
                 .build()
         val call = okHttp.newCall(req)
@@ -136,8 +140,31 @@ object ApkUpdater {
         res.use { r ->
             check(r.isSuccessful) { "HTTP ${r.code} ${r.message}" }
             val body = r.body ?: error("empty body")
-            return parseChangelog(body.string())
+            return if (url == RELEASES_URL) parseGithubReleases(body.string()) else parseChangelog(body.string())
         }
+    }
+
+    private fun parseGithubReleases(raw: String): RemoteUpdate {
+        val releases = JSONArray(raw)
+        val versions = buildList {
+            for (index in 0 until releases.length()) {
+                val release = releases.optJSONObject(index) ?: continue
+                if (release.optBoolean("draft") || (!BuildConfig.DEBUG && release.optBoolean("prerelease"))) continue
+                val version = release.optString("tag_name").removePrefix("v")
+                if (parseVersion(version) == null) continue
+                val assets = release.optJSONArray("assets") ?: continue
+                val candidates = buildList {
+                    for (assetIndex in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(assetIndex) ?: continue
+                        add(asset.optString("name") to asset.optString("browser_download_url"))
+                    }
+                }
+                val apkUrl = selectForkApkAsset(candidates, BuildConfig.DEBUG) ?: continue
+                add(RemoteUpdate(versionName = version, changelog = release.optString("body"), apkUrl = apkUrl))
+            }
+        }.sortedWith { left, right -> compareVersion(parseVersion(right.versionName)!!, parseVersion(left.versionName)!!) }
+        check(versions.isNotEmpty()) { "你的 fork 尚未发布匹配当前安装渠道的 APK" }
+        return versions.first().copy(versions = versions)
     }
 
     internal fun parseChangelog(raw: String): RemoteUpdate {
@@ -179,8 +206,17 @@ object ApkUpdater {
     fun apkUrlFor(versionName: String): String {
         val cleanVersion = versionName.trim().removePrefix("v")
         val channel = if (BuildConfig.DEBUG) "debug" else "release"
-        return "https://cat3399.top/blbl/blbl-$cleanVersion-$channel.apk"
+        val name = if (BuildConfig.DEBUG) "app-debug.apk" else "blbl-android-$cleanVersion-$channel.apk"
+        return "https://github.com/$UPDATE_REPOSITORY/releases/download/v$cleanVersion/$name"
     }
+
+    internal fun selectForkApkAsset(assets: List<Pair<String, String>>, debug: Boolean): String? = assets.firstOrNull { (name, url) ->
+        val lower = name.lowercase(Locale.ROOT)
+        val matchesChannel = if (debug) {
+            lower.endsWith("-debug.apk") || lower == "blbl-tv-test.apk"
+        } else lower.endsWith("-release.apk") && !lower.contains("unsigned") && !lower.contains("api19")
+        matchesChannel && url.startsWith("https://github.com/$UPDATE_REPOSITORY/releases/download/")
+    }?.second
 
     private data class VersionHeading(
         val level: Int,

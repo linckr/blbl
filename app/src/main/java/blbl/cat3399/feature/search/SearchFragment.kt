@@ -25,6 +25,17 @@ class SearchFragment : Fragment(), BackPressHandler, RefreshKeyHandler {
     private lateinit var adapters: SearchAdapters
     private var renderer: SearchRenderer? = null
     private var interactor: SearchInteractor? = null
+    private var restoreAccountView = false
+
+    internal fun freshViewForAccount(): SearchFragment = SearchFragment().also { replacement ->
+        replacement.restoreAccountView = true
+        replacement.state.query = state.query
+        replacement.state.resultsVisible = state.resultsVisible
+        replacement.state.currentTabIndex = state.currentTabIndex
+        replacement.state.currentVideoOrder = state.currentVideoOrder
+        replacement.state.currentLiveOrder = state.currentLiveOrder
+        replacement.state.currentUserOrder = state.currentUserOrder
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSearchBinding.inflate(inflater, container, false)
@@ -49,12 +60,14 @@ class SearchFragment : Fragment(), BackPressHandler, RefreshKeyHandler {
 
         if (state.resultsVisible) {
             renderer.showResults()
+            if (restoreAccountView) interactor.resetAndLoad()
         } else {
             renderer.showInput()
         }
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && !restoreAccountView) {
             renderer.focusFirstKey()
         }
+        restoreAccountView = false
     }
 
     override fun handleBackPressed(): Boolean {

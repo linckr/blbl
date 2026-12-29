@@ -85,6 +85,7 @@ private fun PlayerActivity.buildDebugText(exo: ExoPlayer): String {
             Player.STATE_ENDED -> "ENDED"
             else -> exo.playbackState.toString()
         }
+    sb.append("device=").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append(" API ").append(Build.VERSION.SDK_INT).append('\n')
     sb.append("state=").append(state)
     sb.append(" playing=").append(exo.isPlaying)
     sb.append(" pwr=").append(exo.playWhenReady)
@@ -127,6 +128,8 @@ private fun PlayerActivity.buildDebugText(exo: ExoPlayer): String {
         sb.append('\n')
     }
 
+    sb.append("format=").append(trackFormat?.sampleMimeType ?: "-").append(" ").append(trackFormat?.codecs ?: "-").append('\n')
+    sb.append("color=").append(trackFormat?.colorInfo ?: "-").append('\n')
     sb.append("decoder=").append(shortenDebugValue(debug.videoDecoderName ?: "-", maxChars = 64))
     val brBps =
         trackFormat

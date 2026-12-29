@@ -41,6 +41,7 @@ import blbl.cat3399.core.model.Danmaku
 import blbl.cat3399.core.model.LiveSuperChat
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.prefs.AppPrefs
+import blbl.cat3399.feature.player.resolvePlayerRenderView
 import blbl.cat3399.core.prefs.PlayerCustomShortcutAction
 import blbl.cat3399.core.prefs.PlayerCustomShortcutTrigger
 import blbl.cat3399.core.prefs.PlayerCustomShortcutsStore
@@ -207,7 +208,7 @@ class LivePlayerActivity : BaseActivity() {
         val playerInflater = PlayerOsdSizing.cloneInflater(this, layoutInflater)
         val root =
             playerInflater.inflate(
-                if (prefs.playerRenderViewType == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) blbl.cat3399.R.layout.activity_player_texture else blbl.cat3399.R.layout.activity_player,
+                if (resolvePlayerRenderView(prefs.playerRenderViewType, Build.DEVICE) == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) blbl.cat3399.R.layout.activity_player_texture else blbl.cat3399.R.layout.activity_player,
                 null,
             )
         binding = ActivityPlayerBinding.bind(root)
@@ -604,7 +605,7 @@ class LivePlayerActivity : BaseActivity() {
         binding.ijkAspect.setAspectRatio(0f)
 
         val renderView: View =
-            if (prefs.playerRenderViewType == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) {
+            if (resolvePlayerRenderView(prefs.playerRenderViewType, Build.DEVICE) == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) {
                 TextureView(this).apply {
                     isFocusable = false
                     isFocusableInTouchMode = false

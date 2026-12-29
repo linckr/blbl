@@ -11,6 +11,7 @@ import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.fragment.app.Fragment
@@ -19,6 +20,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.recyclerview.widget.SimpleItemAnimator
+import androidx.viewpager2.widget.ViewPager2
 import blbl.cat3399.BuildConfig
 import blbl.cat3399.R
 import blbl.cat3399.core.account.AccountSessionStore
@@ -46,6 +48,7 @@ import blbl.cat3399.feature.following.FollowingListActivity
 import blbl.cat3399.feature.login.QrLoginActivity
 import blbl.cat3399.feature.player.engine.IjkPlayerPlugin
 import blbl.cat3399.feature.player.engine.IjkPlayerPluginUi
+import blbl.cat3399.feature.search.SearchFragment
 import blbl.cat3399.feature.settings.SettingsActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -81,6 +84,8 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
     private lateinit var userInfoOverlay: DialogUserInfoBinding
     private val userInfoReturnFocus = FocusReturn()
     private var userInfoLoadJob: Job? = null
+    private var sidebarProfileJob: Job? = null
+    private var accountSwitchJob: Job? = null
     private var userInfoOverlayMode: UserInfoOverlayMode = UserInfoOverlayMode.PROFILE
     private var isSidebarExpanded: Boolean = true
     private var pendingSidebarCollapseAfterMainFocus: Boolean = false
@@ -113,14 +118,6 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
         userInfoOverlay = binding.userInfoOverlay
         initUserInfoOverlay()
 
-        binding.btnSidebarLogin.setOnClickListener { openQrLogin() }
-        binding.ivSidebarUser.setOnClickListener {
-            if (!BiliClient.cookies.hasSessData()) {
-                openQrLogin()
-                return@setOnClickListener
-            }
-            showUserInfoOverlay()
-        }
         binding.btnSidebarSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
 
         val initialSelectedNavId =
@@ -137,6 +134,7 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
                 AppLog.d("Nav", "sidebar click id=${item.id} title=${item.title} t=${SystemClock.uptimeMillis()}")
                 handleSidebarNavClick(item.id)
             },
+            onAccountClick = ::onSidebarAccountClick,
         )
         binding.recyclerSidebar.layoutManager = LinearLayoutManager(this)
         binding.recyclerSidebar.adapter = navAdapter
@@ -575,21 +573,7 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
                 showProfilePanel()
                 return@setOnClickListener
             }
-            val switched =
-                BiliClient.accounts.switchToAccount(
-                    accountId = account.id,
-                    appPrefs = BiliClient.prefs,
-                    cookies = BiliClient.cookies,
-                )
-            if (switched == null) {
-                AppToast.show(this, "帐号不存在")
-                showAccountSwitchPanel()
-                return@setOnClickListener
-            }
-            AppToast.show(this, "已切换：${switched.name}")
-            syncSidebarNavState()
-            refreshSidebarUser()
-            showProfilePanel()
+            switchAccount(account.id, returnToProfile = true)
         }
         return row
     }
@@ -1010,66 +994,180 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
                 ApkUpdateFlow.startDownloadAndInstall(
                     activity = this,
                     latestVersionHint = selectedUpdate.versionName,
-                    apkUrl = ApkUpdater.apkUrlFor(selectedUpdate.versionName),
+                    apkUrl = selectedUpdate.apkUrl ?: ApkUpdater.apkUrlFor(selectedUpdate.versionName),
                 )
             }
     }
 
-    private fun refreshSidebarUser() {
-        val hasCookie = BiliClient.cookies.hasSessData()
-        if (!hasCookie) {
-            showLoggedOut()
-            return
+    private fun onSidebarAccountClick(item: SidebarNavAdapter.AccountItem) {
+        when {
+            item.isLogin -> openQrLogin()
+            item.isActive -> showUserInfoOverlay()
+            item.id != null -> switchAccount(item.id, returnToProfile = false)
         }
-        lifecycleScope.launch {
-            runCatching {
-                val nav = BiliApi.nav()
-                val data = nav.optJSONObject("data")
-                val isLogin = data?.optBoolean("isLogin") ?: false
-                val avatarUrl = data?.optString("face")?.takeIf { it.isNotBlank() }
-                if (isLogin) {
-                    showLoggedIn(avatarUrl)
-                } else {
-                    showLoggedOut()
+    }
+
+    private fun switchAccount(accountId: String, returnToProfile: Boolean) {
+        if (accountSwitchJob?.isActive == true) return
+        accountSwitchJob = lifecycleScope.launch {
+            try {
+                val candidate = BiliClient.accounts.switchCandidate(accountId, BiliClient.cookies)
+                if (candidate == null) {
+                    AppToast.show(this@MainActivity, "帐号不存在")
+                    return@launch
                 }
-            }.onFailure {
-                AppLog.w("MainActivity", "refreshSidebarUser failed", it)
+                when (BiliClient.probeAccount(candidate)) {
+                    BiliClient.AccountProbe.EXPIRED -> {
+                        AppToast.show(this@MainActivity, "【${candidate.name}】登录已失效，请重新登录")
+                        return@launch
+                    }
+                    BiliClient.AccountProbe.UNAVAILABLE -> {
+                        AppToast.show(this@MainActivity, "暂时无法验证账号，请稍后重试")
+                        return@launch
+                    }
+                    BiliClient.AccountProbe.VALID -> Unit
+                }
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    supportFragmentManager.isStateSaved
+                ) return@launch
+                val retainProfile = returnToProfile && isUserInfoOverlayVisible()
+                sidebarProfileJob?.cancel()
+                userInfoLoadJob?.cancel()
+                val switched = BiliClient.accounts.activateVerifiedCandidate(candidate, BiliClient.prefs, BiliClient.cookies)
+                if (switched == null) {
+                    AppToast.show(this@MainActivity, "账号状态已变化，请重试")
+                    refreshSidebarUser()
+                    return@launch
+                }
+                rebuildContentForAccount()
+                refreshSidebarUser()
+                if (retainProfile) showProfilePanel() else if (!returnToProfile) focusCurrentSidebarAccount()
+                AppToast.show(this@MainActivity, "切换到【${switched.name}】")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AppToast.show(this@MainActivity, "暂时无法切换账号，请稍后重试")
             }
         }
     }
 
-    private fun showLoggedIn(avatarUrl: String?) {
-        binding.btnSidebarLogin.visibility = android.view.View.GONE
-        binding.ivSidebarUser.visibility = android.view.View.VISIBLE
-        val normalizedUrl = blbl.cat3399.core.image.ImageUrl.avatar(avatarUrl)
-        blbl.cat3399.core.image.ImageLoader.loadInto(binding.ivSidebarUser, normalizedUrl)
-        if (binding.btnSidebarLogin.isFocused) {
-            binding.ivSidebarUser.requestFocus()
+    private fun rebuildContentForAccount() {
+        val manager = supportFragmentManager
+        val oldRoot = currentRootFragment()
+        val pager = oldRoot?.view?.let(::findPagePager)
+        val oldTabId = pager?.let { viewPager ->
+            viewPager.adapter?.takeIf { viewPager.currentItem in 0 until it.itemCount }
+                ?.getItemId(viewPager.currentItem)
+        }
+        val navId = currentRootNavId?.takeIf(::isValidRootNavId) ?: resolveLaunchNavId()
+        val replacement = (oldRoot as? SearchFragment)?.freshViewForAccount() ?: createRootFragment(navId)
+        manager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        val transaction = manager.beginTransaction().setReorderingAllowed(true)
+        manager.fragments.filter { it.isAdded && it.id == R.id.main_container }.forEach { transaction.remove(it) }
+        transaction.add(R.id.main_container, replacement, rootTagFor(navId))
+            .setPrimaryNavigationFragment(replacement)
+            .commitNow()
+        currentRootNavId = navId
+        lastMainFocusedView = null
+        pausedFocusedView = null
+        syncSidebarNavState()
+        if (oldTabId != null && navIdForRootFragment(oldRoot) == navId) {
+            replacement.view?.post {
+                val newPager = replacement.view?.let(::findPagePager) ?: return@post
+                val adapter = newPager.adapter ?: return@post
+                val index = (0 until adapter.itemCount).firstOrNull { adapter.getItemId(it) == oldTabId }
+                if (index != null) newPager.setCurrentItem(index, false)
+            }
         }
     }
 
-    private fun showLoggedOut() {
-        binding.ivSidebarUser.visibility = android.view.View.GONE
-        binding.btnSidebarLogin.visibility = android.view.View.VISIBLE
-        if (binding.ivSidebarUser.isFocused) {
-            binding.btnSidebarLogin.requestFocus()
+    private fun findPagePager(view: View): ViewPager2? {
+        if (view is ViewPager2) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findPagePager(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun focusCurrentSidebarAccount() {
+        clearPendingSidebarCollapseAfterMainFocus()
+        setSidebarExpanded(expanded = true)
+        val sidebar = binding.recyclerSidebar
+        sidebar.scrollToPosition(0)
+        if (!sidebar.hasPendingAdapterUpdates() && !sidebar.isLayoutRequested) {
+            sidebar.findViewHolderForAdapterPosition(0)?.let(navAdapter::focus)
+            return
+        }
+        sidebar.doOnNextLayout {
+            sidebar.findViewHolderForAdapterPosition(0)?.let(navAdapter::focus)
         }
     }
 
+    private fun refreshSidebarUser() {
+        sidebarProfileJob?.cancel()
+        val hasCookie = BiliClient.cookies.hasSessData()
+        if (hasCookie && BiliClient.accounts.accounts().none { it.isActive }) {
+            BiliClient.accounts.saveCurrentSessionAsActive(BiliClient.prefs, BiliClient.cookies)
+        }
+        renderSidebarAccounts(hasCookie)
+        if (!hasCookie) return
+        val activeId = BiliClient.accounts.accounts().firstOrNull { it.isActive }?.id
+        sidebarProfileJob = lifecycleScope.launch {
+            try {
+                val data = BiliApi.nav().optJSONObject("data") ?: return@launch
+                if (BiliClient.accounts.accounts().firstOrNull { it.isActive }?.id != activeId) return@launch
+                val isLogin = data.optBoolean("isLogin")
+                if (isLogin) {
+                    BiliClient.accounts.saveCurrentSessionAsActive(
+                        appPrefs = BiliClient.prefs,
+                        cookies = BiliClient.cookies,
+                        name = data.optString("uname"),
+                        avatarUrl = data.optString("face"),
+                        mid = data.optLong("mid"),
+                    )
+                }
+                renderSidebarAccounts(isLogin)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                AppLog.w("MainActivity", "Could not refresh sidebar account")
+            }
+        }
+    }
+
+    private fun renderSidebarAccounts(hasActiveSession: Boolean) {
+        val accounts = BiliClient.accounts.accounts()
+        val active = accounts.firstOrNull { it.isActive && hasActiveSession }
+        val rows = buildList {
+            if (hasActiveSession) {
+                add(SidebarNavAdapter.AccountItem(active?.id, active?.name ?: getString(R.string.app_name), active?.avatarUrl, true))
+            } else {
+                add(SidebarNavAdapter.AccountItem(null, getString(R.string.sidebar_login), null, false, isLogin = true))
+            }
+            for (account in accounts) {
+                if (account.id != active?.id) {
+                    add(SidebarNavAdapter.AccountItem(account.id, account.name, account.avatarUrl, false))
+                }
+            }
+        }
+        navAdapter.submitAccounts(rows)
+    }
     private fun ensureInitialFocus() {
         if (currentFocus != null) return
-        val pos = navAdapter.selectedAdapterPosition().takeIf { it >= 0 } ?: 0
+        val pos = navAdapter.selectedAdapterPosition().takeIf { it >= 0 } ?: navAdapter.firstNavPosition
         binding.recyclerSidebar.post {
             if (currentFocus != null) return@post
             val vh = binding.recyclerSidebar.findViewHolderForAdapterPosition(pos)
             if (vh != null) {
-                vh.itemView.requestFocus()
+                navAdapter.focus(vh)
                 return@post
             }
             binding.recyclerSidebar.scrollToPosition(pos)
             binding.recyclerSidebar.post {
                 if (currentFocus == null) {
-                    binding.recyclerSidebar.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus()
+                    binding.recyclerSidebar.findViewHolderForAdapterPosition(pos)?.let(navAdapter::focus)
                 }
             }
         }
@@ -1115,10 +1213,10 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
 
     private fun isInMainContainer(view: View): Boolean = FocusTreeUtils.isDescendantOf(view, binding.mainContainer)
 
-    private fun focusSidebarFirstNav(): Boolean = focusSidebarNavAt(0)
+    private fun focusSidebarFirstNav(): Boolean = focusSidebarNavAt(navAdapter.firstNavPosition)
 
     private fun focusSidebarSelectedNav(): Boolean {
-        val pos = navAdapter.selectedAdapterPosition().takeIf { it >= 0 } ?: 0
+        val pos = navAdapter.selectedAdapterPosition().takeIf { it >= 0 } ?: navAdapter.firstNavPosition
         return focusSidebarNavAt(pos)
     }
 
@@ -1133,12 +1231,12 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
         binding.recyclerSidebar.post {
             val vh = binding.recyclerSidebar.findViewHolderForAdapterPosition(position)
             if (vh != null) {
-                vh.itemView.requestFocus()
+                navAdapter.focus(vh)
                 return@post
             }
             binding.recyclerSidebar.scrollToPosition(position)
             binding.recyclerSidebar.post {
-                binding.recyclerSidebar.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+                binding.recyclerSidebar.findViewHolderForAdapterPosition(position)?.let(navAdapter::focus)
             }
         }
         return true
@@ -1174,20 +1272,22 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
             recyclerFollowing.post outer@{
                 val cur = currentFocus
                 if (cur != null && !isInSidebar(cur)) return@outer
-                val vh = recyclerFollowing.findViewHolderForAdapterPosition(0)
-                if (vh != null) {
-                    vh.itemView.requestFocus()
-                    return@outer
-                }
                 if (recyclerFollowing.adapter?.itemCount == 0) {
                     recyclerFollowing.requestFocus()
                     return@outer
                 }
-                recyclerFollowing.scrollToPosition(0)
+                // Land on a cell that is already visible instead of jumping to the top.
+                val target = blbl.cat3399.core.ui.firstVisibleAdapterPosition(recyclerFollowing)
+                val vh = recyclerFollowing.findViewHolderForAdapterPosition(target)
+                if (vh != null) {
+                    vh.itemView.requestFocus()
+                    return@outer
+                }
+                recyclerFollowing.scrollToPosition(target)
                 recyclerFollowing.post inner@{
                     val cur2 = currentFocus
                     if (cur2 != null && !isInSidebar(cur2)) return@inner
-                    recyclerFollowing.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() ?: recyclerFollowing.requestFocus()
+                    recyclerFollowing.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() ?: recyclerFollowing.requestFocus()
                 }
             }
             return true
@@ -1222,16 +1322,17 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
             recycler.post outer@{
                 val cur = currentFocus
                 if (cur != null && !isInSidebar(cur)) return@outer
-                val vh = recycler.findViewHolderForAdapterPosition(0)
+                val target = blbl.cat3399.core.ui.firstVisibleAdapterPosition(recycler)
+                val vh = recycler.findViewHolderForAdapterPosition(target)
                 if (vh != null) {
                     vh.itemView.requestFocus()
                     return@outer
                 }
-                recycler.scrollToPosition(0)
+                recycler.scrollToPosition(target)
                 recycler.post inner@{
                     val cur2 = currentFocus
                     if (cur2 != null && !isInSidebar(cur2)) return@inner
-                    recycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() ?: recycler.requestFocus()
+                    recycler.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() ?: recycler.requestFocus()
                 }
             }
             return true
@@ -1350,8 +1451,6 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
     private fun moveSidebarFocus(up: Boolean): Boolean {
         val focused = currentFocus ?: return false
 
-        val movingToNav = !up && (focused == binding.ivSidebarUser || focused == binding.btnSidebarLogin)
-        if (movingToNav) return focusSidebarFirstNav()
 
         if (focused == binding.btnSidebarSettings) {
             if (!up) return true
@@ -1372,11 +1471,6 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
             if (pos > 0) {
                 focusSidebarNavAt(pos - 1)
             } else {
-                if (binding.ivSidebarUser.visibility == View.VISIBLE) {
-                    binding.ivSidebarUser.requestFocus()
-                } else if (binding.btnSidebarLogin.visibility == View.VISIBLE) {
-                    binding.btnSidebarLogin.requestFocus()
-                }
                 true
             }
         } else {

@@ -4,6 +4,8 @@ package blbl.cat3399.feature.player.engine
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
@@ -26,6 +28,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -91,13 +95,42 @@ internal class ExoPlayerEngine(
     private val trackSelector = DefaultTrackSelector(context, SeamlessQualityTrackSelectionFactory(seamlessQualityController))
 
     val exoPlayer: ExoPlayer =
-        ExoPlayer.Builder(context, BlblRenderersFactory(context.applicationContext, volumeBalanceProcessor))
+        ExoPlayer.Builder(
+            context,
+            BlblRenderersFactory(context.applicationContext, volumeBalanceProcessor)
+                .setEnableDecoderFallback(true)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
+        )
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .build()
 
     private val listeners: MutableSet<BlblPlayerEngine.Listener> = CopyOnWriteArraySet()
+    private val frameWatchdogHandler = Handler(Looper.getMainLooper())
+    private var awaitingFirstVideoFrame = false
+    private var progressingWithoutFrameMs = 0L
+    private var watchdogLastPositionMs = 0L
+    private val frameWatchdog = object : Runnable {
+        override fun run() {
+            if (!awaitingFirstVideoFrame) return
+            val position = exoPlayer.currentPosition
+            if (exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY && position > watchdogLastPositionMs) {
+                progressingWithoutFrameMs += 500L
+            } else {
+                progressingWithoutFrameMs = 0L
+            }
+            watchdogLastPositionMs = position
+            if (progressingWithoutFrameMs >= 8000L) {
+                awaitingFirstVideoFrame = false
+                val error = PlaybackException("Audio progressed without a video frame", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
+                listeners.forEach { it.onPlayerError(error) }
+                return
+            }
+            frameWatchdogHandler.postDelayed(this, 500L)
+        }
+    }
+
     private var seamlessQualitySource: Boolean = false
     private var seamlessAvailableQns: Set<Int> = emptySet()
     private var seamlessAvailableTracks: Set<Pair<Int, Int>> = emptySet()
@@ -251,6 +284,8 @@ internal class ExoPlayerEngine(
         exoPlayer.addAnalyticsListener(
             object : AnalyticsListener {
                 override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                    awaitingFirstVideoFrame = false
+                    frameWatchdogHandler.removeCallbacks(frameWatchdog)
                     qualitySwitchTargetQn?.let { targetQn ->
                         AppLog.i(
                             "QualitySwitch",
@@ -294,11 +329,25 @@ internal class ExoPlayerEngine(
                             "bitrate=${format.bitrate} channels=${format.channelCount} sampleRate=${format.sampleRate}",
                     )
                 }
+
+                override fun onAudioDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    AppLog.i("QualitySwitch", "audio decoder initialized name=$decoderName")
+                }
             },
         )
     }
 
     override fun setSource(source: PlaybackSource) {
+        volumeBalanceProcessor.resetForNewMedia()
+        frameWatchdogHandler.removeCallbacks(frameWatchdog)
+        awaitingFirstVideoFrame = source is PlaybackSource.Vod
+        progressingWithoutFrameMs = 0L
+
         AppLog.i(
             "QualitySwitch",
             "setSource type=${source.javaClass.simpleName} seamlessRequested=${(source as? PlaybackSource.Vod)?.seamlessQualitySwitchEnabled == true} " +
@@ -375,6 +424,11 @@ internal class ExoPlayerEngine(
 
     override fun prepare() {
         exoPlayer.prepare()
+        if (awaitingFirstVideoFrame) {
+            watchdogLastPositionMs = exoPlayer.currentPosition
+            frameWatchdogHandler.removeCallbacks(frameWatchdog)
+            frameWatchdogHandler.postDelayed(frameWatchdog, 500L)
+        }
     }
 
     override fun play() {
@@ -386,10 +440,14 @@ internal class ExoPlayerEngine(
     }
 
     override fun stop() {
+        awaitingFirstVideoFrame = false
+        frameWatchdogHandler.removeCallbacks(frameWatchdog)
         exoPlayer.stop()
     }
 
     override fun release() {
+        awaitingFirstVideoFrame = false
+        frameWatchdogHandler.removeCallbacks(frameWatchdog)
         exoPlayer.release()
     }
 
@@ -884,10 +942,20 @@ private class BlblRenderersFactory(
     private val volumeBalanceProcessor: VolumeBalanceAudioProcessor,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
-        return DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
+        val sink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf(volumeBalanceProcessor))
             .build()
+        // Passthrough and offload bypass AudioProcessors. Keep decoded PCM for live toggling.
+        return object : ForwardingAudioSink(sink) {
+            override fun supportsFormat(format: Format): Boolean =
+                format.sampleMimeType == MimeTypes.AUDIO_RAW && super.supportsFormat(format)
+            override fun getFormatSupport(format: Format): Int =
+                if (format.sampleMimeType == MimeTypes.AUDIO_RAW) super.getFormatSupport(format)
+                else AudioSink.SINK_FORMAT_UNSUPPORTED
+            override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport = AudioOffloadSupport.DEFAULT_UNSUPPORTED
+        }
+
     }
 }

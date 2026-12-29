@@ -146,13 +146,7 @@ object SettingsText {
     }
 
     private fun visibleTabsText(options: List<Pair<String, String>>, selectedKeys: List<String>): String {
-        val selected = selectedKeys.takeIf { it.isNotEmpty() }?.toSet()
-        val labels =
-            if (selected == null) {
-                options.map { it.second }
-            } else {
-                options.filter { it.first in selected }.map { it.second }
-            }
+        val labels = blbl.cat3399.core.prefs.orderedVisiblePages(options, selectedKeys) { it.first }.map { it.second }
         if (labels.isEmpty()) return "全部"
         if (labels.size <= 4) return labels.joinToString(separator = " / ")
         return labels.take(3).joinToString(separator = " / ") + " 等${labels.size}项"
@@ -225,6 +219,7 @@ object SettingsText {
 
     fun renderViewText(code: String): String =
         when (code) {
+            blbl.cat3399.core.prefs.AppPrefs.PLAYER_RENDER_VIEW_AUTO -> "自动（推荐）"
             blbl.cat3399.core.prefs.AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW -> "TextureView"
             else -> "SurfaceView"
         }

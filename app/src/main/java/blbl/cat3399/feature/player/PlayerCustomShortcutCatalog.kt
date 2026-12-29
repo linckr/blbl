@@ -180,11 +180,11 @@ internal object PlayerCustomShortcutCatalog {
             }
 
             PlayerCustomShortcutAction.TYPE_SET_CODEC -> {
-                val options = listOf("AVC", "HEVC", "AV1")
+                val options = listOf("AUTO", "AVC", "HEVC", "AV1")
                 val current = (currentAction as? PlayerCustomShortcutAction.SetCodec)?.codec
                 val checked = options.indexOfFirst { it == current }.takeIf { it >= 0 } ?: 0
                 PlayerCustomShortcutValuePickerConfig(
-                    choices = options.map { PlayerCustomShortcutValueChoice(it, PlayerCustomShortcutAction.SetCodec(codec = it)) },
+                    choices = options.map { PlayerCustomShortcutValueChoice(if (it == "AUTO") "自动（推荐）" else it, PlayerCustomShortcutAction.SetCodec(codec = it)) },
                     checkedIndex = checked,
                 )
             }

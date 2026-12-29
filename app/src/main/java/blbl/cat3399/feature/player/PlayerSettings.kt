@@ -34,6 +34,7 @@ internal object PlayerSettingKeys {
     const val RESOLUTION = "resolution"
     const val AUDIO_TRACK = "audio_track"
     const val CODEC = "codec"
+    const val VIDEO_RECOVERY = "video_recovery"
     const val PLAYBACK_SPEED = "playback_speed"
     const val AUDIO_BALANCE = "audio_balance"
     const val PLAYBACK_MODE = "playback_mode"
@@ -201,6 +202,12 @@ internal fun PlayerActivity.applyResolutionSetting(qn: Int) {
             "prefEnabled=${session.seamlessQualitySwitchEnabled} runtimeDisabled=$seamlessQualitySwitchDisabledForPlayback " +
             "pos=${engine?.currentPosition ?: -1L} buffered=${engine?.bufferedPosition ?: -1L}",
     )
+    val track = lastPickedDash?.videoRepresentations?.firstOrNull { it.qn == qn }?.videoTrackInfo
+    if (engine is ExoPlayerEngine && requiresRenderViewChange(qn, track)) {
+        reloadStream(keepPosition = true, reason = "quality_render_view_qn_$qn")
+        refreshSettingsPanel()
+        return
+    }
     val accepted = engine?.selectVideoQuality(qn) == true
     AppLog.i("QualitySwitch", "selection result qn=$qn accepted=$accepted seamlessSource=${engine?.isSeamlessQualitySource == true}")
     if (accepted) {
@@ -333,6 +340,9 @@ internal fun PlayerActivity.handleSettingsItemClick(item: PlayerSettingsAdapter.
         PlayerSettingKeys.RESOLUTION -> showResolutionDialog()
         PlayerSettingKeys.AUDIO_TRACK -> showAudioDialog()
         PlayerSettingKeys.CODEC -> showCodecDialog()
+        PlayerSettingKeys.VIDEO_RECOVERY -> {
+            if (!tryVideoTrackFallback("user_picture_problem")) AppToast.show(this, "暂无其他轨道，请尝试降低清晰度或切换内核")
+        }
         PlayerSettingKeys.PLAYBACK_SPEED -> showSpeedDialog()
         PlayerSettingKeys.AUDIO_BALANCE -> showAudioBalanceDialog()
         PlayerSettingKeys.PLAYBACK_MODE -> showPlaybackModeDialog()
@@ -516,12 +526,13 @@ private fun PlayerActivity.buildRootSettingsItems(
     return listOfNotNull(
         settingItem(PlayerSettingKeys.RESOLUTION, "分辨率", resolutionSubtitle()),
         settingItem(PlayerSettingKeys.AUDIO_TRACK, "音轨", audioSubtitle()),
-        settingItem(PlayerSettingKeys.CODEC, "视频编码", session.preferCodec),
+        settingItem(PlayerSettingKeys.CODEC, "视频编码", if (session.preferCodec == "AUTO") "自动（推荐）" else session.preferCodec),
+        settingItem(PlayerSettingKeys.VIDEO_RECOVERY, "画面异常，换编码", "黑屏 / 绿屏时尝试"),
         settingItem(PlayerSettingKeys.PLAYBACK_SPEED, "播放速度", String.format(Locale.US, "%.2fx", session.playbackSpeed)),
         settingItem(PlayerSettingKeys.PLAYBACK_MODE, "播放模式", playbackModeSubtitle()),
         subtitleSupported.takeIf { it }?.let { settingItem(PlayerSettingKeys.SUBTITLE_MENU, "字幕设置", ">") },
         settingItem(PlayerSettingKeys.DANMAKU_MENU, "弹幕设置", ">"),
-        settingItem(PlayerSettingKeys.AUDIO_BALANCE, "音频平衡", session.audioBalanceLevel.label),
+        settingItem(PlayerSettingKeys.AUDIO_BALANCE, "音量均衡", session.audioBalanceLevel.label),
         settingItem(
             PlayerSettingKeys.PERSISTENT_BOTTOM_PROGRESS,
             "底部常驻进度条",
@@ -742,12 +753,13 @@ internal fun PlayerActivity.showAudioDialog() {
 }
 
 internal fun PlayerActivity.showCodecDialog() {
-    val options = arrayOf("AVC", "HEVC", "AV1")
+    val options = arrayOf("AUTO", "AVC", "HEVC", "AV1")
     val current = options.indexOf(session.preferCodec).coerceAtLeast(0)
     showSettingsChoiceDialog(
         title = "视频编码",
         options = options.toList(),
         checkedIndex = current,
+        label = { if (it == "AUTO") "自动（推荐）" else it },
     ) { selected ->
         applySessionSettingValue(
             value = selected,
@@ -782,7 +794,7 @@ internal fun PlayerActivity.showAudioBalanceDialog() {
     val checked = options.indexOf(current).takeIf { it >= 0 } ?: 0
 
     showSettingsChoiceDialog(
-        title = "音频平衡",
+        title = "音量均衡",
         options = options,
         checkedIndex = checked,
         label = AudioBalanceLevel::label,
@@ -795,9 +807,9 @@ internal fun PlayerActivity.showAudioBalanceDialog() {
                 val engine = player
                 if (engine is ExoPlayerEngine) {
                     engine.setAudioBalanceLevel(nextLevel)
-                    AppToast.show(this, "音频平衡：${nextLevel.label}")
+                    AppToast.show(this, "音量均衡：${nextLevel.label}")
                 } else {
-                    AppToast.show(this, "当前播放器内核不支持音频平衡")
+                    AppToast.show(this, "当前播放器内核不支持音量均衡")
                 }
             },
         )
@@ -976,13 +988,13 @@ internal fun PlayerActivity.showSubtitleBackgroundOpacityDialog() {
 }
 
 internal fun PlayerActivity.configureSubtitleView() {
-    val subtitleView = binding.playerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
+    val subtitleView = videoPlayerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
     applySubtitleStyle(subtitleView)
     applySubtitleTextSize()
 }
 
 internal fun PlayerActivity.applySubtitleStyle() {
-    val subtitleView = binding.playerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
+    val subtitleView = videoPlayerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
     applySubtitleStyle(subtitleView)
 }
 
@@ -1027,7 +1039,7 @@ private fun PlayerActivity.applySubtitlePaddingFraction(subtitleView: SubtitleVi
                 subtitleView.paddingBottom,
             ).also { subtitleView.setTag(blbl.cat3399.R.id.tag_player_subtitle_base_padding, it) }
 
-    val h = binding.playerView.height.takeIf { it > 0 } ?: subtitleView.height
+    val h = videoPlayerView.height.takeIf { it > 0 } ?: subtitleView.height
     if (h <= 0) {
         subtitleView.post { applySubtitlePaddingFraction(subtitleView, fraction) }
         return
@@ -1042,7 +1054,7 @@ private fun PlayerActivity.applySubtitlePaddingFraction(subtitleView: SubtitleVi
 }
 
 internal fun PlayerActivity.applySubtitleTextSize() {
-    val subtitleView = binding.playerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
+    val subtitleView = videoPlayerView.findViewById<SubtitleView>(androidx.media3.ui.R.id.exo_subtitles) ?: return
     val sizeSp =
         session.subtitleTextSizeSp
             .let { if (it.isFinite()) it else 26f }
@@ -1057,7 +1069,13 @@ internal fun PlayerActivity.showDanmakuOpacityDialog() {
         title = "弹幕透明度",
         options = options,
         checkedIndex = current,
-        label = { String.format(Locale.US, "%.2f", it) },
+        label = { v ->
+            if (kotlin.math.abs(v - 0.6f) < 0.001f) {
+                String.format(Locale.US, "%.2f（建议大于0.6）", v)
+            } else {
+                String.format(Locale.US, "%.2f", v)
+            }
+        },
     ) { picked ->
         applyDanmakuSettingValue(
             value = picked.coerceIn(0.05f, 1.0f),

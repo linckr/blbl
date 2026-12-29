@@ -21,6 +21,7 @@ import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.model.VideoTag
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.ui.ActivityStackLimiter
+import blbl.cat3399.core.net.hasUsableNetwork
 import blbl.cat3399.core.ui.AppToast
 import blbl.cat3399.core.ui.BaseActivity
 import blbl.cat3399.core.ui.GridSpanPolicy
@@ -109,6 +110,7 @@ class VideoDetailActivity : BaseActivity() {
     private var actionFavored: Boolean = false
     private var likeActionJob: Job? = null
     private var coinActionJob: Job? = null
+    private var watchLaterJob: Job? = null
     private var favDialogJob: Job? = null
     private var favApplyJob: Job? = null
     private var tripleActionJob: Job? = null
@@ -136,6 +138,12 @@ class VideoDetailActivity : BaseActivity() {
 
         if (bvid.isBlank() && aid == null) {
             AppToast.show(this, "缺少 bvid/aid")
+            finish()
+            return
+        }
+
+        if (!hasUsableNetwork()) {
+            AppToast.show(this, "网络未连接，请检查网络后重试")
             finish()
             return
         }
@@ -238,6 +246,7 @@ class VideoDetailActivity : BaseActivity() {
                 onCoinClick = { onCoinButtonClicked() },
                 onFavClick = { onFavButtonClicked() },
                 onCommentsClick = { openCommentsPopup() },
+                onWatchLaterClick = { onWatchLaterButtonClicked() },
                 onSecondaryClick = { /* video detail has no secondary action yet */ },
                 onUpCardFocused = { smoothScrollHeaderToTop() },
                 onPartsOrderClick = {
@@ -1166,6 +1175,30 @@ class VideoDetailActivity : BaseActivity() {
                 } finally {
                     coinActionJob = null
                     applyHeader()
+                }
+            }
+    }
+
+    private fun onWatchLaterButtonClicked() {
+        if (watchLaterJob?.isActive == true) return
+        if (!BiliClient.cookies.hasSessData()) {
+            AppToast.show(this, "请先登录后再添加到稍后再看")
+            return
+        }
+        val requestBvid = bvid.trim().takeIf { it.isNotBlank() } ?: return
+        watchLaterJob =
+            lifecycleScope.launch {
+                try {
+                    BiliApi.toViewAdd(bvid = requestBvid, aid = aid)
+                    if (bvid != requestBvid) return@launch
+                    AppToast.show(this@VideoDetailActivity, "已添加到稍后再看")
+                } catch (t: Throwable) {
+                    if (t is CancellationException) return@launch
+                    val e = t as? BiliApiException
+                    val msg = e?.apiMessage?.takeIf { it.isNotBlank() } ?: (t.message ?: "操作失败")
+                    AppToast.show(this@VideoDetailActivity, msg)
+                } finally {
+                    watchLaterJob = null
                 }
             }
     }

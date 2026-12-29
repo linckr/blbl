@@ -32,6 +32,7 @@ class VideoDetailHeaderAdapter(
     private val onFavClick: () -> Unit,
     private val onSecondaryClick: () -> Unit,
     private val onCommentsClick: (() -> Unit)? = null,
+    private val onWatchLaterClick: (() -> Unit)? = null,
     private val onUpCardFocused: (() -> Unit)? = null,
     private val onPrimaryActionFocused: (() -> Unit)? = null,
     private val onSecondaryActionFocused: (() -> Unit)? = null,
@@ -196,6 +197,7 @@ class VideoDetailHeaderAdapter(
             onCoinClick = onCoinClick,
             onFavClick = onFavClick,
             onCommentsClick = onCommentsClick,
+            onWatchLaterClick = onWatchLaterClick,
             onSecondaryClick = onSecondaryClick,
             onUpCardFocused = onUpCardFocused,
             onPrimaryActionFocused = onPrimaryActionFocused,
@@ -274,6 +276,7 @@ class VideoDetailHeaderAdapter(
         private val onCoinClick: () -> Unit,
         private val onFavClick: () -> Unit,
         private val onCommentsClick: (() -> Unit)?,
+        private val onWatchLaterClick: (() -> Unit)?,
         private val onSecondaryClick: () -> Unit,
         private val onUpCardFocused: (() -> Unit)?,
         private val onPrimaryActionFocused: (() -> Unit)?,
@@ -349,6 +352,7 @@ class VideoDetailHeaderAdapter(
             binding.btnCoin.setOnClickListener { onCoinClick() }
             binding.btnFav.setOnClickListener { onFavClick() }
             binding.btnComments.setOnClickListener { onCommentsClick?.invoke() }
+            binding.btnWatchLater.setOnClickListener { onWatchLaterClick?.invoke() }
             binding.btnSecondary.setOnClickListener { onSecondaryClick() }
 
             binding.btnPartsOrder.setOnClickListener { onPartsOrderClick() }
@@ -453,6 +457,7 @@ class VideoDetailHeaderAdapter(
             binding.btnCoin.isVisible = showActions
             binding.btnFav.isVisible = showActions
             binding.btnComments.isVisible = showCommentsAction && onCommentsClick != null
+            binding.btnWatchLater.isVisible = showActions && onWatchLaterClick != null
             if (showActions) {
                 val activeColor = ContextCompat.getColorStateList(binding.root.context, blbl.cat3399.R.color.blbl_blue)
                 val inactiveColor = ContextCompat.getColorStateList(binding.root.context, blbl.cat3399.R.color.blbl_text_secondary)
@@ -460,6 +465,7 @@ class VideoDetailHeaderAdapter(
                 binding.ivCoin.imageTintList = if (actionCoinCount > 0) activeColor else inactiveColor
                 binding.ivFav.imageTintList = if (actionFavored) activeColor else inactiveColor
                 binding.ivComments.imageTintList = inactiveColor
+                binding.ivWatchLater.imageTintList = inactiveColor
             } else {
                 likeHoldController.cancel(resetTriggered = true)
             }

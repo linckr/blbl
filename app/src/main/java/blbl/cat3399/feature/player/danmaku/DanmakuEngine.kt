@@ -160,8 +160,12 @@ internal class DanmakuEngine(
         isSubpixelText = true
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        // Smooth-first by default for TVs (may be adjusted by overload strategies later).
-        isFilterBitmap = true
+        // Cached glyphs are pre-rendered at exact screen scale (1:1 blit). Any scaling/sampling
+        // here re-interpolates the already anti-aliased edges. Bilinear filtering in particular
+        // smears thin white-on-black glyph edges into a grey halo whenever the item sits on a
+        // fractional pixel offset, which is exactly the "scrolling danmaku looks blurry on dark
+        // video but sharp when paused" symptom. Keep it nearest so the baked-in edge stays crisp.
+        isFilterBitmap = false
     }
     private val emotePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val emotePlaceholderFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -376,7 +380,10 @@ internal class DanmakuEngine(
         }
 
         val outlinePad = outlinePadPx
-        val opacityAlpha = (cfg.opacity * 255f).roundToInt().coerceIn(0, 255)
+        // Opacity is user-controlled (no floor); the settings UI suggests keeping it above 0.6
+        // for dark scenes, but low values are allowed again per user request.
+        val opacityAlpha = (cfg.opacity.takeIf { it.isFinite() } ?: 1f).coerceIn(0f, 1f)
+            .let { (it * 255f).roundToInt() }.coerceIn(0, 255)
         bitmapPaint.alpha = opacityAlpha
         emotePaint.alpha = opacityAlpha
         run {
@@ -406,7 +413,15 @@ internal class DanmakuEngine(
             val yTop = snapshot.yTop[i]
             val bmp = item.cacheBitmap
             if (bmp != null && !bmp.isRecycled && item.cacheGeneration == styleGen) {
-                canvas.drawBitmap(bmp, x, yTop, bitmapPaint)
+                // Snap the blit to whole pixels. The cache bitmap is authored at exact screen
+                // scale, so a fractional x/y forces the GPU to resample it every frame. While
+                // scrolling that re-sampling changes phase each frame, turning the thin white
+                // glyph edges (the only visible part over dark video, since the dark outline
+                // blends into black) into a shimmering grey smear. Static (paused) frames keep a
+                // single phase, which is why they look sharp. Rounding restores 1:1 crispness.
+                val drawX = x.roundToInt().toFloat()
+                val drawY = yTop.roundToInt().toFloat()
+                canvas.drawBitmap(bmp, drawX, drawY, bitmapPaint)
                 cachedDrawn++
                 continue
             }
@@ -1324,6 +1339,7 @@ internal class DanmakuEngine(
 
     private companion object {
         private val HIGH_LIKE_ICON_COLOR = Color.parseColor("#F6C343")
+
         private const val DEFAULT_ROLLING_DURATION_MS = 6_000f
         private const val MIN_ROLLING_DURATION_MS = 2_000
         private const val MAX_ROLLING_DURATION_MS = 20_000

@@ -30,9 +30,7 @@ object HomeTabs {
     fun visibleTabs(prefs: AppPrefs): List<HomeTabSpec> = filterVisible(all, prefs.mainHomeVisibleTabs)
 
     private fun filterVisible(allTabs: List<HomeTabSpec>, selectedKeys: List<String>): List<HomeTabSpec> {
-        if (selectedKeys.isEmpty()) return allTabs
-        val selected = selectedKeys.toSet()
-        return allTabs.filter { it.key in selected }.ifEmpty { allTabs }
+        return blbl.cat3399.core.prefs.orderedVisiblePages(allTabs, selectedKeys) { it.key }
     }
 }
 

@@ -18,11 +18,13 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import android.widget.FrameLayout
 import android.widget.SeekBar
 import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -116,6 +118,8 @@ class PlayerActivity : BaseActivity() {
     override fun shouldRecreateOnUiScaleChange(): Boolean = true
 
     internal lateinit var binding: ActivityPlayerBinding
+    private var hdrPlayerView: PlayerView? = null
+    internal val videoPlayerView: PlayerView get() = hdrPlayerView ?: binding.playerView
     internal lateinit var upQuickCard: PlayerUpQuickCardController
     internal val currentUpMid: Long get() = if (::upQuickCard.isInitialized) upQuickCard.currentMid else 0L
     internal val currentUpName: String? get() = if (::upQuickCard.isInitialized) upQuickCard.currentName else null
@@ -222,6 +226,7 @@ class PlayerActivity : BaseActivity() {
     internal var currentBvid: String = ""
     internal var currentCid: Long = -1L
     internal var currentVideoIsPortrait: Boolean? = null
+    internal var currentVideoHasLandscapeDimensions = false
     internal var seamlessQualitySwitchDisabledForPlayback: Boolean = false
     internal var pendingResolutionSuccessHintQn: Int? = null
     internal var currentEpId: Long? = null
@@ -288,6 +293,8 @@ class PlayerActivity : BaseActivity() {
     private var lastDanmakuPrefetchAtMs: Long = 0L
     internal var playbackConstraints: PlaybackConstraints = PlaybackConstraints()
     internal var decodeFallbackAttemptCount: Int = 0
+    internal var streamReloadGeneration: Int = 0
+    internal var actualVideoCodecid: Int = 0
     internal var lastPickedDash: Playable.Dash? = null
     internal var autoResumeToken: Int = 0
     internal var autoResumeCancelledByUser: Boolean = false
@@ -564,7 +571,7 @@ class PlayerActivity : BaseActivity() {
 
         // Detach the surface early so codecs can be released immediately.
         if (::binding.isInitialized) {
-            binding.playerView.player = null
+            videoPlayerView.player = null
         }
         engine.playWhenReady = false
         engine.stop()
@@ -677,12 +684,15 @@ class PlayerActivity : BaseActivity() {
         ActivityStackLimiter.register(group = ACTIVITY_STACK_GROUP, activity = this, maxDepth = ACTIVITY_STACK_MAX_DEPTH)
         val prefs = BiliClient.prefs
         val playerInflater = PlayerOsdSizing.cloneInflater(this, layoutInflater)
+        val baseRenderView = resolveVodExoRenderView(prefs.playerRenderViewType, android.os.Build.DEVICE, qn = 0, isLandscape = false)
         val root =
             playerInflater.inflate(
-                if (prefs.playerRenderViewType == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) R.layout.activity_player_texture else R.layout.activity_player,
+                if (baseRenderView == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) R.layout.activity_player_texture else R.layout.activity_player,
                 null,
             )
         binding = ActivityPlayerBinding.bind(root)
+        AppLog.i("Player", "render device=${android.os.Build.DEVICE} preference=${prefs.playerRenderViewType} " +
+            "resolved=$baseRenderView")
         upQuickCard =
             PlayerUpQuickCardController(
                 activity = this,
@@ -944,6 +954,13 @@ class PlayerActivity : BaseActivity() {
                                 return
                             }
                         }
+                        if (playbackException.errorCode in setOf(
+                                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                            ) && (playbackException as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType?.startsWith("audio/") != true &&
+                            tryVideoTrackFallback("decoder_error")) return
                         AppToast.show(this@PlayerActivity, "播放失败：${playbackException.errorCodeName}")
                         return
                     }
@@ -1014,6 +1031,7 @@ class PlayerActivity : BaseActivity() {
                 }
 
                 override fun onVideoTrackChanged(qn: Int, codecid: Int) {
+                    actualVideoCodecid = codecid
                     trace?.log("player:videoTrack", "qn=$qn codecid=$codecid pos=${engine.currentPosition}ms")
                     applyResolutionFallbackIfNeeded(requestedQn = session.targetQn, actualQn = qn)
                     pendingResolutionSuccessHintQn?.let {
@@ -1811,8 +1829,8 @@ class PlayerActivity : BaseActivity() {
         player?.pause()
         if ((exitCleanupRequested || isFinishing) && !isChangingConfigurations) {
             val tDetach = SystemClock.elapsedRealtime()
-            if (::binding.isInitialized && binding.playerView.player != null) {
-                binding.playerView.player = null
+            if (::binding.isInitialized && videoPlayerView.player != null) {
+                videoPlayerView.player = null
             }
             val detachCostMs = SystemClock.elapsedRealtime() - tDetach
             if (exitTraceStartAtMs > 0L) {
@@ -1841,8 +1859,8 @@ class PlayerActivity : BaseActivity() {
         resumeAfterDecoderReleasePlayWhenReady = true
         trace?.log("exo:releaseOnStop:resume", "pos=${pos}ms")
 
-        if (exo != null && ::binding.isInitialized && binding.playerView.player == null) {
-            binding.playerView.player = exo
+        if (exo != null && ::binding.isInitialized && videoPlayerView.player == null) {
+            videoPlayerView.player = exo
         }
         resumeExpiredUrlReloadArmed = true
         resumeExpiredUrlReloadAttempted = false
@@ -1950,7 +1968,7 @@ class PlayerActivity : BaseActivity() {
         dismissAutoResumeHint()
         stopReportProgressLoop(flush = false, reason = "destroy")
         trace?.log("exo:detachView")
-        binding.playerView.player = null
+        videoPlayerView.player = null
         player?.setVideoSurface(null)
         ijkTextureSurface?.release()
         ijkTextureSurface = null
@@ -2809,60 +2827,33 @@ class PlayerActivity : BaseActivity() {
         return null
     }
 
+    internal fun tryVideoTrackFallback(reason: String): Boolean {
+        val picked = lastPickedDash ?: return false
+        val key = if (player?.isSeamlessQualitySource == true && session.actualQn > 0 && actualVideoCodecid > 0) {
+            session.actualQn to actualVideoCodecid
+        } else picked.qn to picked.codecid
+        if (key in playbackConstraints.excludedVideoTracks || playbackConstraints.excludedVideoTracks.size >= 6) return false
+        playbackConstraints = playbackConstraints.copy(excludedVideoTracks = playbackConstraints.excludedVideoTracks + key)
+        seamlessQualitySwitchDisabledForPlayback = true
+        trace?.log("video:fallback", "reason=$reason qn=${picked.qn} codec=${picked.codecid}")
+        AppToast.show(this, "正在尝试其他视频编码或清晰度…")
+        reloadStream(keepPosition = true, resetConstraints = false, autoPlay = player?.playWhenReady ?: true, reason = reason)
+        return true
+    }
+
     private suspend fun pickPlayable(stream: VideoPlayStream, constraints: PlaybackConstraints): Playable {
         stream.vVoucher?.let { recordVVoucher(it) }
         val dash = stream.dash
         var dashVideoMetaForFallback: Playable.VideoOnly? = null
         if (dash != null) {
-            val preferCodecid = when (session.preferCodec) {
-                "HEVC" -> 12
-                "AV1" -> 13
-                else -> 7
-            }
-
             val rawVideoItems = dash.videos.filter { it.urls.isNotEmpty() && it.qn > 0 }
-
-            val videoItems =
-                rawVideoItems.filterNot { v ->
-                    v.isDolbyVision && !constraints.allowDolbyVision
-                }
-
+            val videoItems = withContext(Dispatchers.Default) {
+                playableVideoTracks(rawVideoItems, constraints, VideoDecoderSupport::isSupported)
+            }
             val rawQns = rawVideoItems.map { it.qn }.filter { it > 0 }.distinct()
             val availableQns = videoItems.map { it.qn }.filter { it > 0 }.distinct()
-
             val desiredQn = session.targetQn.takeIf { it > 0 } ?: session.preferredQn
-            val pickedQn = pickQnByQualityOrder(availableQns, desiredQn)
-
-            val candidatesByQn = if (pickedQn > 0) videoItems.filter { it.qn == pickedQn } else videoItems
-            val candidates =
-                when {
-                    candidatesByQn.isNotEmpty() -> candidatesByQn
-                    videoItems.isNotEmpty() -> {
-                        if (pickedQn > 0) {
-                            AppLog.w("Player", "wanted qn=$pickedQn but no DASH track matched; fallback to best available")
-                        }
-                        videoItems
-                    }
-                    else -> emptyList()
-                }
-
-            var bestVideo: VideoTrack? = null
-            var bestScore = -1L
-            for (v in candidates) {
-                val codecid = v.codecid
-                val qn = v.qn
-                val bandwidth = v.info.bandwidth ?: 0L
-                val okCodec = (codecid == preferCodecid)
-                val score =
-                    (qnRank(qn).toLong() * 1_000_000_000_000L) +
-                        bandwidth +
-                        (if (okCodec) 10_000_000_000L else 0L)
-                if (score > bestScore) {
-                    bestScore = score
-                    bestVideo = v
-                }
-            }
-            val picked = bestVideo
+            val picked = selectVideoTrack(videoItems, desiredQn, session.preferCodec)
             if (picked == null) {
                 AppLog.w("Player", "no DASH video track picked; fallback to durl if possible")
             } else {
@@ -2908,7 +2899,9 @@ class PlayerActivity : BaseActivity() {
                 val availableAudioIds = allAudioCandidates.map { it.id }.filter { it > 0 }.distinct()
                 AppLog.i(
                     "Player",
-                    "pickPlayable targetQn=$desiredQn targetAudioId=$desiredAudioId constraints=$constraints " +
+                    "pickPlayable targetQn=$desiredQn targetAudioId=$desiredAudioId preferCodec=${session.preferCodec} " +
+                        "pickedQn=${picked.qn} pickedCodec=${picked.codecid} " +
+                        "offeredCodecs=${rawVideoItems.map { it.codecid }.distinct()} constraints=$constraints " +
                         "rawQns=$rawQns selectableQns=$availableQns rawAudioIds=$rawAudioIds selectableAudioIds=$availableAudioIds",
                 )
                 val pickedAudioId = pickAudioIdByPreference(allAudioCandidates.map { it.id }, desiredAudioId)
@@ -3103,6 +3096,8 @@ class PlayerActivity : BaseActivity() {
         val cid = currentCid
         val bvid = currentBvid
         if (cid <= 0 || bvid.isBlank()) return
+        val reloadGeneration = ++streamReloadGeneration
+        val mediaToken = autoResumeToken
         val pos = engine.currentPosition
         val reloadStartedAtMs = SystemClock.elapsedRealtime()
         AppLog.i(
@@ -3128,6 +3123,7 @@ class PlayerActivity : BaseActivity() {
                         fnval = fnval,
                         constraints = playbackConstraints,
                     )
+                if (reloadGeneration != streamReloadGeneration || mediaToken != autoResumeToken || player !== engine) return@launch
                 val positionBeforeCommit = engine.currentPosition
                 AppLog.i(
                     "QualitySwitch",
@@ -3144,6 +3140,7 @@ class PlayerActivity : BaseActivity() {
                     AppToast.showLong(this@PlayerActivity, "IjkPlayer 内核仅支持 DASH（音视频分离）流，请切回 ExoPlayer")
                     return@launch
                 }
+                configureVodRenderView(engine, playable)
                 when (playable) {
                     is Playable.Dash -> {
                         lastPickedDash = playable
@@ -3205,6 +3202,8 @@ class PlayerActivity : BaseActivity() {
                 (engine as? ExoPlayerEngine)?.exoPlayer?.let { applySubtitleEnabled(it) }
                 engine.playWhenReady = autoPlay
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                if (reloadGeneration != streamReloadGeneration || mediaToken != autoResumeToken || player !== engine) return@launch
                 AppLog.e("Player", "reloadStream failed", t)
                 if (!handlePlayUrlErrorIfNeeded(t)) {
                     AppToast.show(this@PlayerActivity, "切换失败：${t.message}")
@@ -3469,6 +3468,9 @@ class PlayerActivity : BaseActivity() {
                         val cost = SystemClock.elapsedRealtime() - t0
                         if (list == null) {
                             if (debugEnabled) AppLog.d("Player", "danmaku seg=$seg fetch failed cost=${cost}ms")
+                            // Mark the failed segment as handled so the 1s prefetch tick doesn't
+                            // retry the same segment forever (e.g. a 304 for a non-existent seg).
+                            loaded.add(seg)
                             continue
                         }
                         val before = list.size
@@ -3766,6 +3768,57 @@ class PlayerActivity : BaseActivity() {
         private const val PLAYURL_AUTO_REFRESH_MIN_RELOAD_INTERVAL_MS = 30_000L
     }
 
+    internal fun requiresRenderViewChange(qn: Int, track: DashTrackInfo? = null): Boolean {
+        if (binding.playerView.videoSurfaceView !is TextureView) return false
+        val width = track?.width
+        val height = track?.height
+        val isLandscape = currentVideoIsPortrait != true && when {
+            width != null && height != null && width > 0 && height > 0 -> width > height
+            else -> currentVideoHasLandscapeDimensions
+        }
+        val desired = resolveVodExoRenderView(
+            AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
+            android.os.Build.DEVICE,
+            qn,
+            isLandscape,
+        )
+        return (desired == AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW) != (hdrPlayerView != null)
+    }
+
+    internal fun configureVodRenderView(engine: BlblPlayerEngine, playable: Playable) {
+        if (engine !is ExoPlayerEngine) return
+        val qn = when (playable) {
+            is Playable.Dash -> playable.qn
+            is Playable.VideoOnly -> playable.qn
+            is Playable.Progressive -> 0
+        }
+        if (requiresRenderViewChange(qn, (playable as? Playable.Dash)?.videoTrackInfo)) {
+            replaceVodRenderView(engine, useHdrView = hdrPlayerView == null)
+        }
+    }
+
+    private fun replaceVodRenderView(engine: ExoPlayerEngine?, useHdrView: Boolean) {
+        val oldView = videoPlayerView
+        val parent = oldView.parent as ViewGroup
+        val index = parent.indexOfChild(oldView)
+        val params = oldView.layoutParams
+        val replacement = if (useHdrView) {
+            PlayerOsdSizing.cloneInflater(this, layoutInflater)
+                .inflate(R.layout.view_player_hdr_surface, parent, false) as PlayerView
+        } else {
+            binding.playerView
+        }
+        // Release the old decoder before it can see the other kind of output during a reload.
+        engine?.stop()
+        oldView.player = null
+        parent.removeView(oldView)
+        hdrPlayerView = replacement.takeIf { useHdrView }
+        parent.addView(replacement, index, params)
+        replacement.player = engine?.exoPlayer
+        replacement.doOnLayout { if (videoPlayerView === replacement) configureSubtitleView() }
+        AppLog.i("Player", "VOD render=${if (useHdrView) "SurfaceView HDR" else "TextureView"}")
+    }
+
     private fun applyRenderForEngine(engine: BlblPlayerEngine, prefs: AppPrefs) {
         // Reset any previous IJK render state.
         binding.ijkAspect.visibility = View.GONE
@@ -3777,18 +3830,19 @@ class PlayerActivity : BaseActivity() {
 
         val exo = (engine as? ExoPlayerEngine)?.exoPlayer
         if (engine.kind == PlayerEngineKind.ExoPlayer) {
-            binding.playerView.player = exo
+            videoPlayerView.player = exo
             return
         }
 
         // IJK mode: render via our own Surface/Texture.
-        binding.playerView.player = null
+        if (hdrPlayerView != null) replaceVodRenderView(engine = null, useHdrView = false)
+        videoPlayerView.player = null
         binding.ijkAspect.visibility = View.VISIBLE
         binding.ijkAspect.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
         binding.ijkAspect.setAspectRatio(0f)
 
         val renderView: View =
-            if (prefs.playerRenderViewType == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) {
+            if (resolvePlayerRenderView(prefs.playerRenderViewType, android.os.Build.DEVICE) == AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW) {
                 TextureView(this).apply {
                     isFocusable = false
                     isFocusableInTouchMode = false

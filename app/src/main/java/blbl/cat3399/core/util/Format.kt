@@ -78,6 +78,18 @@ object Format {
         }
     }
 
+    /** Compact publication time for TV cards; absent dates stay empty. */
+    fun cardPubDateText(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
+        if (epochSec <= 0 || epochSec > Long.MAX_VALUE / 1000) return ""
+        val publishedMs = epochSec * 1000
+        val elapsed = nowMs - publishedMs
+        if (elapsed in 0 until 3 * 86_400_000L) return pubDateText(epochSec, nowMs)
+        val publishedYear = Calendar.getInstance().apply { timeInMillis = publishedMs }.get(Calendar.YEAR)
+        val currentYear = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.YEAR)
+        val pattern = if (publishedYear == currentYear && elapsed >= 0) "MM-dd" else "yyyy-MM-dd"
+        return SimpleDateFormat(pattern, Locale.CHINA).format(Date(publishedMs))
+    }
+
     fun pubDateText(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
         if (epochSec <= 0) return ""
         val whenMs = epochSec * 1000
@@ -92,8 +104,7 @@ object Format {
 
         return when {
             diffMs < minuteMs -> {
-                val sec = maxOf(1, diffMs / 1000)
-                "${sec}秒前"
+                "刚刚"
             }
             diffMs < hourMs -> {
                 val min = maxOf(1, diffMs / minuteMs)

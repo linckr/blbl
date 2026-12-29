@@ -285,10 +285,16 @@ class PgcRecommendGridFragment : Fragment(), RefreshKeyHandler, TabSwitchFocusTa
     }
 
     private fun resolvePendingFocusTarget(itemCount: Int): Int {
-        if (pendingFocusFirstCardFromTab || pendingFocusFirstCardFromBackToTab0) return 0
-        if (!pendingFocusFirstCardFromContentSwitch) return 0
-        val saved = lastFocusedAdapterPosition ?: return 0
-        return saved.coerceIn(0, itemCount - 1)
+        // Back -> tab0 keeps the deterministic "first card" landing.
+        if (pendingFocusFirstCardFromBackToTab0) return 0
+        // From sidebar (right) or tab strip (down): stay on a cell that is already visible
+        // instead of jumping the list back to its top.
+        val recycler = _binding?.recycler ?: return 0
+        return blbl.cat3399.core.ui.resolveNearestVisibleFocusPosition(
+            recyclerView = recycler,
+            lastFocusedPosition = lastFocusedAdapterPosition,
+            itemCount = itemCount,
+        )
     }
 
     private fun clearPendingFocusFlags() {

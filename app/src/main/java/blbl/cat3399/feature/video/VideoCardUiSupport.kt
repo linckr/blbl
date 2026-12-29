@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.recyclerview.widget.RecyclerView
 import blbl.cat3399.core.model.VideoCard
+import blbl.cat3399.core.net.hasUsableNetwork
+import blbl.cat3399.core.ui.AppToast
 import blbl.cat3399.core.ui.postIfAlive
 import blbl.cat3399.core.ui.requestFocusAdapterPositionReliable
 import blbl.cat3399.feature.player.PlayerPlaylistItem
@@ -169,6 +171,10 @@ internal fun Context.openVideoDetailFromPlaybackSource(
 ) {
     val cards = playbackSource.cards
     if (cards.isEmpty()) return
+    if (!hasUsableNetwork()) {
+        AppToast.show(this, "网络未连接，请检查网络后重试")
+        return
+    }
     val safePosition = position.coerceIn(0, cards.lastIndex)
     val token = playbackSource.buildPlaylistToken(index = safePosition) ?: return
     startActivity(buildVideoDetailIntent(cards[safePosition], playlistToken = token, playlistIndex = safePosition))
@@ -193,6 +199,10 @@ internal fun Context.openPlayerFromPlaybackSource(
 ) {
     val cards = playbackSource.cards
     if (cards.isEmpty()) return
+    if (!hasUsableNetwork()) {
+        AppToast.show(this, "网络未连接，请检查网络后重试")
+        return
+    }
     val safePosition = position.coerceIn(0, cards.lastIndex)
     val card = cards[safePosition]
     val token = playbackSource.buildPlaylistToken(index = safePosition) ?: return

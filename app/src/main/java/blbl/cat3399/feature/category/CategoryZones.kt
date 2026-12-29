@@ -54,8 +54,6 @@ object CategoryZones {
 
     fun visibleZones(prefs: AppPrefs): List<Zone> {
         val selectedKeys = prefs.mainCategoryVisibleTabs
-        if (selectedKeys.isEmpty()) return defaultZones
-        val selected = selectedKeys.toSet()
-        return defaultZones.filter { stableKeyFor(it) in selected }.ifEmpty { defaultZones }
+        return blbl.cat3399.core.prefs.orderedVisiblePages(defaultZones, selectedKeys, keyOf = ::stableKeyFor)
     }
 }

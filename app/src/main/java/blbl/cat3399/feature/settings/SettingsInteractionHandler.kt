@@ -1027,12 +1027,21 @@ class SettingsInteractionHandler(
 
             SettingId.DanmakuOpacity -> {
                 val options = PlaybackSettingChoices.danmakuOpacities
+                fun opacityLabel(v: Float): String =
+                    if (kotlin.math.abs(v - 0.6f) < 0.001f) {
+                        String.format(Locale.US, "%.2f（建议大于0.6）", v)
+                    } else {
+                        String.format(Locale.US, "%.2f", v)
+                    }
+                val labels = options.map { opacityLabel(it) }
+                val currentValue = String.format(Locale.US, "%.2f", prefs.danmakuOpacity)
                 showChoiceDialog(
                     title = "弹幕透明度",
-                    items = options.map { String.format(Locale.US, "%.2f", it) },
-                    current = String.format(Locale.US, "%.2f", prefs.danmakuOpacity),
+                    items = labels,
+                    current = labels.firstOrNull { it.substringBefore('（') == currentValue } ?: currentValue,
                 ) { selected ->
-                    prefs.danmakuOpacity = selected.toFloatOrNull()?.coerceIn(0.05f, 1.0f) ?: prefs.danmakuOpacity
+                    val parsed = selected.substringBefore('（').trim().toFloatOrNull()
+                    prefs.danmakuOpacity = parsed?.coerceIn(0.05f, 1.0f) ?: prefs.danmakuOpacity
                     renderer.refreshSection(entry.id)
                 }
             }
@@ -1383,19 +1392,19 @@ class SettingsInteractionHandler(
             }
 
             SettingId.PlayerPreferredCodec -> {
-                val options = listOf("AVC", "HEVC", "AV1")
+                val options = listOf("自动（推荐）", "AVC", "HEVC", "AV1")
                 showChoiceDialog(
                     title = "视频编码(偏好)",
                     items = options,
-                    current = prefs.playerPreferredCodec,
+                    current = if (prefs.playerPreferredCodec == "AUTO") "自动（推荐）" else prefs.playerPreferredCodec,
                 ) { selected ->
-                    prefs.playerPreferredCodec = selected
+                    prefs.playerPreferredCodec = if (selected == "自动（推荐）") "AUTO" else selected
                     renderer.refreshSection(entry.id)
                 }
             }
 
             SettingId.PlayerRenderView -> {
-                val options = listOf("SurfaceView", "TextureView")
+                val options = listOf("自动（推荐）", "SurfaceView", "TextureView")
                 showChoiceDialog(
                     title = "渲染视图",
                     items = options,
@@ -1403,6 +1412,7 @@ class SettingsInteractionHandler(
                 ) { selected ->
                     prefs.playerRenderViewType =
                         when (selected) {
+                            "自动（推荐）" -> blbl.cat3399.core.prefs.AppPrefs.PLAYER_RENDER_VIEW_AUTO
                             "TextureView" -> blbl.cat3399.core.prefs.AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW
                             else -> blbl.cat3399.core.prefs.AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW
                         }
@@ -1447,7 +1457,7 @@ class SettingsInteractionHandler(
                 val current = AudioBalanceLevel.fromPrefValue(prefs.playerAudioBalanceLevel)
                 val checked = options.indexOf(current).takeIf { it >= 0 } ?: 0
                 showChoiceDialog(
-                    title = "音频平衡",
+                    title = "音量均衡",
                     items = options.map { it.label },
                     checkedIndex = checked,
                 ) { selected ->
@@ -1589,7 +1599,7 @@ class SettingsInteractionHandler(
 
                     is TestUpdateCheckState.UpdateAvailable -> {
                         ApkUpdateFlow.showUpdatePrompt(activity, checkState.update) { selectedUpdate ->
-                            startTestUpdateDownload(selectedUpdate.versionName)
+                            startTestUpdateDownload(selectedUpdate.versionName, selectedUpdate.apkUrl)
                         }
                     }
 
@@ -1665,35 +1675,69 @@ class SettingsInteractionHandler(
         selectedKeys: List<String>,
         save: (List<String>) -> Unit,
     ) {
-        val keys = options.map { it.first }
-        val labels = options.map { it.second }
-        val selected =
-            selectedKeys
-                .takeIf { it.isNotEmpty() }
-                ?.toSet()
-                ?: keys.toSet()
-        val checked = BooleanArray(keys.size) { idx -> keys.getOrNull(idx) in selected }
-        if (checked.none { it } && checked.isNotEmpty()) {
-            for (idx in checked.indices) checked[idx] = true
-        }
+        val manager = object {
+            val all = options.distinctBy { it.first }
+            val visible = blbl.cat3399.core.prefs.orderedVisiblePages(all, selectedKeys) { it.first }
+                .map { it.first }.toMutableList()
 
-        AppPopup.multiChoice(
-            context = activity,
-            title = title,
-            items = labels,
-            checked = checked,
-            minCheckedCount = 1,
-            onChanged = { finalChecked ->
-                save(
-                    keys.filterIndexed { idx, _ ->
-                        idx in finalChecked.indices && finalChecked[idx]
+            fun showList(focusKey: String? = null) {
+                val rows = visible.mapNotNull { key -> all.find { it.first == key } } +
+                    all.filter { it.first !in visible }
+                var forward = false
+                AppPopup.singleChoice(
+                    context = activity,
+                    title = "$title · 显示与排序",
+                    items = rows.map { (key, label) ->
+                        val index = visible.indexOf(key)
+                        if (index >= 0) "${index + 1}. $label（显示）" else "$label（隐藏）"
                     },
-                )
-            },
-            onDismiss = {
-                renderer.showSection(sectionIndex, focusId = focusId)
-            },
-        )
+                    checkedIndex = rows.indexOfFirst { it.first == focusKey }.coerceAtLeast(0),
+                    onDismiss = {
+                        if (!forward) renderer.showSection(sectionIndex, focusId = focusId)
+                    },
+                ) { which, _ ->
+                    val row = rows.getOrNull(which) ?: return@singleChoice
+                    forward = true
+                    showActions(row.first, row.second)
+                }
+            }
+
+            fun showActions(key: String, label: String) {
+                val index = visible.indexOf(key)
+                val actions = buildList {
+                    add(if (index >= 0) "隐藏" else "显示")
+                    if (index > 0) add("上移")
+                    if (index >= 0 && index < visible.lastIndex) add("下移")
+                }
+                var forward = false
+                AppPopup.singleChoice(
+                    context = activity,
+                    title = label,
+                    items = actions,
+                    checkedIndex = 0,
+                    onDismiss = { if (!forward) showList(key) },
+                ) { which, _ ->
+                    val action = actions.getOrNull(which) ?: return@singleChoice
+                    forward = true
+                    when (action) {
+                        "显示" -> visible.add(key)
+                        "隐藏" -> if (visible.size > 1) visible.remove(key) else
+                            AppToast.show(activity, "至少保留一个显示页面")
+                        "上移" -> {
+                            visible.removeAt(index)
+                            visible.add(index - 1, key)
+                        }
+                        "下移" -> {
+                            visible.removeAt(index)
+                            visible.add(index + 1, key)
+                        }
+                    }
+                    save(visible.toList())
+                    showList(key)
+                }
+            }
+        }
+        manager.showList()
     }
 
     private fun showPlayerOsdButtonsDialog(sectionIndex: Int, focusId: SettingId) {
@@ -2798,7 +2842,7 @@ class SettingsInteractionHandler(
                     state.testUpdateCheckedAtMs = System.currentTimeMillis()
                     if (promptIfUpdate && state.testUpdateCheckState is TestUpdateCheckState.UpdateAvailable) {
                         ApkUpdateFlow.showUpdatePrompt(activity, update) { selectedUpdate ->
-                            startTestUpdateDownload(selectedUpdate.versionName)
+                            startTestUpdateDownload(selectedUpdate.versionName, selectedUpdate.apkUrl)
                         }
                     }
                 } catch (_: CancellationException) {
@@ -2811,7 +2855,7 @@ class SettingsInteractionHandler(
             }
     }
 
-    private fun startTestUpdateDownload(latestVersionHint: String? = null) {
+    private fun startTestUpdateDownload(latestVersionHint: String? = null, selectedApkUrl: String? = null) {
         if (testUpdateJob?.isActive == true) {
             AppToast.show(activity, "正在下载更新…")
             return
@@ -2821,7 +2865,7 @@ class SettingsInteractionHandler(
             ApkUpdateFlow.startDownloadAndInstall(
                 activity = activity,
                 latestVersionHint = latestVersionHint,
-                apkUrl = latestVersionHint?.let(ApkUpdater::apkUrlFor),
+                apkUrl = selectedApkUrl ?: latestVersionHint?.let(ApkUpdater::apkUrlFor),
             ) { latestVersion, isNewer ->
                 if (!isNewer && latestVersionHint == null) state.testUpdateCheckState = TestUpdateCheckState.Latest(latestVersion)
                 state.testUpdateCheckedAtMs = System.currentTimeMillis()

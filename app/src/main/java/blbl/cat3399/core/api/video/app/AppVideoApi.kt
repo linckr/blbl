@@ -179,6 +179,7 @@ internal class AppVideoApi(
 
     private fun ugcPreferredCodecType(preferCodec: String?): CodeType =
         when (preferCodec?.trim()?.uppercase(Locale.US)) {
+            "AUTO" -> CodeType.NOCODE
             "HEVC" -> CodeType.CODE265
             "AV1" -> CodeType.CODEAV1
             else -> CodeType.CODE264

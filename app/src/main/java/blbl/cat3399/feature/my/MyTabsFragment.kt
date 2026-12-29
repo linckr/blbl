@@ -134,7 +134,9 @@ class MyTabsFragment : Fragment(), MyTabContentSwitchFocusHost, BackPressHandler
         val recycler = pageFragment.view?.findViewById<RecyclerView?>(R.id.recycler) ?: return false
 
         recycler.postIfAlive(isAlive = { _binding != null }) {
-            val vh = recycler.findViewHolderForAdapterPosition(0)
+            // Enter from the tab strip: stay on a visible cell instead of jumping to the top.
+            val target = blbl.cat3399.core.ui.firstVisibleAdapterPosition(recycler)
+            val vh = recycler.findViewHolderForAdapterPosition(target)
             when {
                 vh != null -> {
                     vh.itemView.requestFocus()
@@ -145,9 +147,9 @@ class MyTabsFragment : Fragment(), MyTabContentSwitchFocusHost, BackPressHandler
                 }
 
                 else -> {
-                    recycler.scrollToPosition(0)
+                    recycler.scrollToPosition(target)
                     recycler.postIfAlive(isAlive = { _binding != null }) {
-                        recycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        recycler.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
                             ?: recycler.requestFocus()
                     }
                 }

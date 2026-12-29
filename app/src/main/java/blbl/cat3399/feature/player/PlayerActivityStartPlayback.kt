@@ -289,6 +289,7 @@ internal fun PlayerActivity.resetPlaybackStateForNewMedia(
 
     playbackConstraints = PlaybackConstraints()
     decodeFallbackAttemptCount = 0
+    actualVideoCodecid = 0
     lastPickedDash = null
     seamlessQualitySwitchDisabledForPlayback = false
     pendingResolutionSuccessHintQn = null
@@ -362,6 +363,7 @@ internal fun PlayerActivity.startPlayback(
             ?: parseBangumiSeasonIdFromSource(pageListSource)
     currentCid = -1L
     currentVideoIsPortrait = null
+    currentVideoHasLandscapeDimensions = false
     if (isPgcLikePlayback()) {
         session = session.copy(preferredQn = BiliClient.prefs.playerPreferredQnPgc, targetQn = 0)
     }
@@ -491,6 +493,7 @@ internal fun PlayerActivity.startPlayback(
                             trace?.log("playurl:start", "qn=$qn fnval=$fnval")
                             playbackConstraints = PlaybackConstraints()
                             decodeFallbackAttemptCount = 0
+    actualVideoCodecid = 0
                             lastPickedDash = null
                             loadPlayableWithTryLookFallback(
                                 bvid = resolvedBvid,
@@ -569,6 +572,7 @@ internal fun PlayerActivity.startPlayback(
                     AppToast.showLong(this@startPlayback, "IjkPlayer 内核仅支持 DASH（音视频分离）流，请切回 ExoPlayer")
                     return@launch
                 }
+                configureVodRenderView(engine, playable)
                 when (playable) {
                     is Playable.Dash -> {
                         lastPickedDash = playable
@@ -1138,6 +1142,7 @@ internal fun PlayerActivity.applyPerVideoPreferredQn(detail: VideoDetail, cid: L
 
     val isPortraitVideo = (effectiveW > 0 && effectiveH > 0 && effectiveH > effectiveW)
     currentVideoIsPortrait = isPortraitVideo
+    currentVideoHasLandscapeDimensions = effectiveW > effectiveH && effectiveH > 0
     val preferredQn =
         when {
             isPgcLikePlayback() -> prefs.playerPreferredQnPgc
