@@ -2,6 +2,7 @@
 
 package blbl.cat3399.feature.player.engine
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -85,9 +86,9 @@ internal class ExoPlayerEngine(
     private val volumeBalanceProcessor = VolumeBalanceAudioProcessor(level = audioBalanceLevel)
     private val loadControl: DefaultLoadControl =
         DefaultLoadControl.Builder()
-            // Keep roughly one forward buffer window behind the playhead so in-buffer seek
-            // does not immediately discard media that was already fetched.
-            .setBackBuffer(DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, true)
+            // Keep a bounded back buffer so in-buffer seek does not discard recently fetched
+            // media while staying conservative on low-RAM (<=3GB) TV devices.
+            .setBackBuffer(resolveBackBufferDurationMs(appContext), true)
             .build()
     private val liveHlsPlaylistParserFactory: HlsPlaylistParserFactory =
         ExtXStartStrippingHlsPlaylistParserFactory(onPlaylistParsed = onLiveHlsDebugInfo)
@@ -448,6 +449,8 @@ internal class ExoPlayerEngine(
     override fun release() {
         awaitingFirstVideoFrame = false
         frameWatchdogHandler.removeCallbacks(frameWatchdog)
+        listeners.clear()
+        runCatching { seamlessManifestFile.delete() }
         exoPlayer.release()
     }
 
@@ -936,6 +939,20 @@ private fun parseLiveHlsAuxBytes(auxRaw: String?): Long? {
 }
 
 private const val LIVE_HLS_DEBUG_RECENT_SEGMENT_COUNT = 3
+private const val LOW_RAM_DEVICE_BYTES_THRESHOLD = 3L * 1024L * 1024L * 1024L
+private const val LOW_RAM_BACK_BUFFER_MS = 15_000
+
+private fun resolveBackBufferDurationMs(context: Context): Int {
+    val isConstrainedRam =
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@runCatching false
+            if (am.isLowRamDevice) return@runCatching true
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            info.totalMem in 1L..LOW_RAM_DEVICE_BYTES_THRESHOLD
+        }.getOrDefault(false)
+    return if (isConstrainedRam) LOW_RAM_BACK_BUFFER_MS else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
+}
 
 private class BlblRenderersFactory(
     context: Context,

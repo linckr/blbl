@@ -178,7 +178,7 @@ internal class DanmakuPlayer(
         if (!started) return
         started = false
         releaseSemaphoreIfNeeded()
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        removeFrameCallbackOnActionThread()
     }
 
     fun release() {
@@ -249,7 +249,7 @@ internal class DanmakuPlayer(
             // Freeze danmaku on pause/buffering: no need to keep 60fps update loop running.
             started = false
             releaseSemaphoreIfNeeded()
-            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            removeFrameCallbackOnActionThread()
         }
 
         val frameId = uiFrameId.incrementAndGet()
@@ -279,6 +279,13 @@ internal class DanmakuPlayer(
         if (released) return
         if (!started) return
         Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun removeFrameCallbackOnActionThread() {
+        actionHandler.removeMessages(MSG_FRAME_UPDATE)
+        actionHandler.post {
+            runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
+        }
     }
 
     private fun requestClear() {
@@ -385,12 +392,11 @@ internal class DanmakuPlayer(
 
                 MSG_OP_RELEASE -> {
                     removeCallbacksAndMessages(null)
-                    Choreographer.getInstance().removeFrameCallback(frameCallback)
+                    runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
                     started = false
-                    runCatching { actionThread.quitSafely() }
-                    runCatching { actionThread.join(80L) }
                     engineAction.release()
                     cacheManager.release()
+                    runCatching { actionThread.quitSafely() }
                 }
             }
         }

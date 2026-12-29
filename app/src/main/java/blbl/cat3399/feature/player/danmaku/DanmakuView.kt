@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
+import blbl.cat3399.BuildConfig
 import blbl.cat3399.core.emote.ReplyEmotePanelRepository
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.model.Danmaku
@@ -49,7 +50,7 @@ class DanmakuView @JvmOverloads constructor(
     private val perfLogRunnable =
         object : Runnable {
             override fun run() {
-                if (!isAttachedToWindow) {
+                if (!isAttachedToWindow || !shouldRunPerfLogging()) {
                     perfLogPosted = false
                     return
                 }
@@ -65,8 +66,11 @@ class DanmakuView @JvmOverloads constructor(
                 } catch (_: Throwable) {
                     // Ignore perf logging failures.
                 } finally {
-                    // Keep running while attached.
-                    postDelayed(this, PERF_LOG_INTERVAL_MS)
+                    if (isAttachedToWindow && shouldRunPerfLogging()) {
+                        postDelayed(this, PERF_LOG_INTERVAL_MS)
+                    } else {
+                        perfLogPosted = false
+                    }
                 }
             }
         }
@@ -106,6 +110,11 @@ class DanmakuView @JvmOverloads constructor(
         debugEnabled = enabled
         debugStats.reset()
         player.setDebugEnabled(enabled)
+        if (shouldRunPerfLogging()) {
+            if (isAttachedToWindow) startPerfLoggingIfNeeded()
+        } else {
+            stopPerfLogging()
+        }
     }
 
     fun getDebugStats(): DebugStats {
@@ -261,7 +270,10 @@ class DanmakuView @JvmOverloads constructor(
         }
     }
 
+    private fun shouldRunPerfLogging(): Boolean = BuildConfig.DEBUG || debugEnabled
+
     private fun startPerfLoggingIfNeeded() {
+        if (!shouldRunPerfLogging()) return
         if (perfLogPosted) return
         perfLogPosted = true
         perfLastLogAtUptimeMs = 0L

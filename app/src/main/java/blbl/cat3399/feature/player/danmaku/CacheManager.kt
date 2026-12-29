@@ -49,10 +49,16 @@ internal class CacheManager(
         private const val MSG_CLEAR = 2002
         private const val MSG_RELEASE = 2099
 
+        private const val CACHE_POOL_MIN_BYTES: Long = 12L * 1024L * 1024L
         private const val CACHE_POOL_MAX_BYTES: Long = 50L * 1024L * 1024L
         private const val CACHE_POOL_MAX_COUNT: Int = 72
 
         private const val MAX_RELEASE_PER_DRAIN = 24
+
+        private fun resolvePoolMaxBytes(): Long {
+            val maxHeap = Runtime.getRuntime().maxMemory().coerceAtLeast(64L * 1024L * 1024L)
+            return (maxHeap / 8L).coerceIn(CACHE_POOL_MIN_BYTES, CACHE_POOL_MAX_BYTES)
+        }
     }
 
     private val mainHandler = Handler(mainLooper)
@@ -65,7 +71,7 @@ internal class CacheManager(
 
     private val handler: Handler = CacheHandler(thread.looper)
 
-    private val pool = BitmapPool(maxBytes = CACHE_POOL_MAX_BYTES, maxCount = CACHE_POOL_MAX_COUNT)
+    private val pool = BitmapPool(maxBytes = resolvePoolMaxBytes(), maxCount = CACHE_POOL_MAX_COUNT)
 
     private val queueDepth = AtomicInteger(0)
     private val releaseQueue: ConcurrentLinkedQueue<PendingRelease> = ConcurrentLinkedQueue()
@@ -168,16 +174,26 @@ internal class CacheManager(
                 MSG_CLEAR -> {
                     queueDepth.set(0)
                     pool.clear()
-                    releaseQueue.clear()
+                    recycleReleaseQueue()
                 }
                 MSG_RELEASE -> {
                     removeCallbacksAndMessages(null)
+                    mainHandler.removeCallbacksAndMessages(null)
                     queueDepth.set(0)
                     pool.clear()
-                    releaseQueue.clear()
+                    recycleReleaseQueue()
                     runCatching { thread.quitSafely() }
                 }
             }
+        }
+    }
+
+    private fun recycleReleaseQueue() {
+        while (true) {
+            val pending = releaseQueue.poll() ?: break
+            val bmp = pending.bitmap
+            runCatching { if (!bmp.isRecycled) bmp.recycle() }
+            bitmapRecycled.incrementAndGet()
         }
     }
 
