@@ -634,6 +634,7 @@ internal object VideoApi {
                 url,
                 headers = BiliApi.piliWebHeaders(targetUrl = url, includeCookie = includeCookie),
                 noCookies = true,
+                allowNotModifiedEmpty = true,
             )
         val reply = DmSegMobileReply.parseFrom(bytes)
         val list =
@@ -675,6 +676,7 @@ internal object VideoApi {
                 url,
                 headers = BiliApi.piliWebHeaders(targetUrl = url, includeCookie = includeCookie),
                 noCookies = true,
+                allowNotModifiedEmpty = true,
             )
         val reply = DmWebViewReply.parseFrom(bytes)
 

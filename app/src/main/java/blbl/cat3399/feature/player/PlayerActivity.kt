@@ -287,6 +287,7 @@ class PlayerActivity : BaseActivity() {
     internal var danmakuShield: DanmakuShield? = null
     internal val danmakuLoadedSegments = LinkedHashSet<Int>()
     private val danmakuLoadingSegments = HashSet<Int>()
+    private val danmakuRetryPolicy = DanmakuSegmentRetryPolicy()
     internal val danmakuSegmentItems = LinkedHashMap<Int, List<blbl.cat3399.core.model.Danmaku>>()
     private var danmakuLoadJob: kotlinx.coroutines.Job? = null
     private var danmakuLoadGeneration: Int = 0
@@ -3383,6 +3384,7 @@ class PlayerActivity : BaseActivity() {
         danmakuSegmentTotal = meta.segmentTotal
         danmakuSegmentSizeMs = meta.segmentSizeMs.coerceAtLeast(1)
         danmakuLoadedSegments.clear()
+        danmakuRetryPolicy.clear()
         danmakuSegmentItems.clear()
     }
 
@@ -3393,6 +3395,7 @@ class PlayerActivity : BaseActivity() {
             cancelDanmakuLoading(reason = "settings_change_no_cid")
             danmakuShield = null
             danmakuLoadedSegments.clear()
+            danmakuRetryPolicy.clear()
             danmakuSegmentItems.clear()
             binding.danmakuView.setDanmakus(emptyList())
             binding.danmakuView.notifySeek(positionMs)
@@ -3438,7 +3441,7 @@ class PlayerActivity : BaseActivity() {
         val toLoad = buildList {
             add(targetSeg)
             for (i in 1..DANMAKU_PREFETCH_SEGMENTS) add(targetSeg + i)
-        }.filter { canLoadSegment(it) }
+        }.filter { canLoadSegment(it, now) }
 
         if (toLoad.isEmpty()) return
 
@@ -3461,16 +3464,22 @@ class PlayerActivity : BaseActivity() {
                 val shield = danmakuShield
                 val loadedSegmentItems = LinkedHashMap<Int, List<blbl.cat3399.core.model.Danmaku>>()
                 val loaded = ArrayList<Int>(requestSegments.size)
+                val failed = ArrayList<Int>()
                 try {
                     for (seg in requestSegments) {
                         val t0 = SystemClock.elapsedRealtime()
-                        val list = runCatching { BiliApi.dmSeg(requestCid, seg) }.getOrNull()
+                        val list =
+                            try {
+                                BiliApi.dmSeg(requestCid, seg)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                null
+                            }
                         val cost = SystemClock.elapsedRealtime() - t0
                         if (list == null) {
                             if (debugEnabled) AppLog.d("Player", "danmaku seg=$seg fetch failed cost=${cost}ms")
-                            // Mark the failed segment as handled so the 1s prefetch tick doesn't
-                            // retry the same segment forever (e.g. a 304 for a non-existent seg).
-                            loaded.add(seg)
+                            failed.add(seg)
                             continue
                         }
                         val before = list.size
@@ -3498,6 +3507,16 @@ class PlayerActivity : BaseActivity() {
                             return@withContext
                         }
                         danmakuLoadingSegments.removeAll(requestSegments)
+                        val finishNow = SystemClock.uptimeMillis()
+                        for (seg in failed) {
+                            val exhausted = danmakuRetryPolicy.recordFailure(seg, finishNow)
+                            if (exhausted && debugEnabled) {
+                                AppLog.d("Player", "danmaku seg=$seg retry exhausted; skip further retries")
+                            }
+                        }
+                        for (seg in loaded) {
+                            danmakuRetryPolicy.recordSuccess(seg)
+                        }
                         danmakuLoadedSegments.addAll(loaded)
                         if (loaded.isEmpty()) return@withContext
 
@@ -3532,11 +3551,12 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
-    private fun canLoadSegment(segmentIndex: Int): Boolean {
+    private fun canLoadSegment(segmentIndex: Int, nowUptimeMs: Long): Boolean {
         if (segmentIndex <= 0) return false
         if (danmakuSegmentTotal > 0 && segmentIndex > danmakuSegmentTotal) return false
         if (danmakuLoadedSegments.contains(segmentIndex)) return false
         if (danmakuLoadingSegments.contains(segmentIndex)) return false
+        if (!danmakuRetryPolicy.canAttempt(segmentIndex, nowUptimeMs)) return false
         danmakuLoadingSegments.add(segmentIndex)
         return true
     }
@@ -3547,6 +3567,7 @@ class PlayerActivity : BaseActivity() {
         val currentSeg = (positionMs / segSize).toInt() + 1
         val minSeg = (currentSeg - DANMAKU_CACHE_SEGMENTS / 2).coerceAtLeast(1)
         val maxSeg = minSeg + DANMAKU_CACHE_SEGMENTS - 1
+        danmakuRetryPolicy.retainRange(minSeg, maxSeg)
         val keepSegs = danmakuLoadedSegments.filter { it in minSeg..maxSeg }.toSet()
         if (keepSegs.size == danmakuLoadedSegments.size) return
         danmakuLoadedSegments.retainAll(keepSegs)

@@ -251,21 +251,21 @@ object BiliClient {
         return withContext(Dispatchers.Default) { JSONObject(body) }
     }
 
-    suspend fun getBytes(url: String, headers: Map<String, String> = emptyMap(), noCookies: Boolean = false): ByteArray {
+    suspend fun getBytes(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        noCookies: Boolean = false,
+        allowNotModifiedEmpty: Boolean = false,
+    ): ByteArray {
         val reqBuilder = requestBuilder(url)
         for ((k, v) in headers) reqBuilder.header(k, v)
         val res = clientFor(url, noCookies = noCookies).newCall(reqBuilder.build()).await()
         res.use { r ->
             val bytes = withContext(Dispatchers.IO) { r.body?.bytes() ?: ByteArray(0) }
-            // HTTP 304 ("not modified") is a normal empty answer for e.g. bilibili danmaku
-            // segment requests that have no data. Treat it as an empty success instead of an
-            // error so callers don't retry it in a tight loop.
-            if (r.code == 304) return bytes
+            // HTTP 304 ("not modified") is a normal empty answer for opt-in endpoints such as
+            // bilibili danmaku segment requests that have no data.
+            if (allowNotModifiedEmpty && r.code == 304) return bytes
             if (!r.isSuccessful) {
-                // Some networks/proxies may return unexpected non-2xx (e.g. 304) while still
-                // attaching a body; prefer using the body when available to avoid breaking flows
-                // like danmaku segment parsing.
-                if (bytes.isNotEmpty()) return bytes
                 throw IOException("HTTP ${r.code} ${r.message}")
             }
             return bytes
