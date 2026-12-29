@@ -1,7 +1,10 @@
 package blbl.cat3399
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.os.Build
+import blbl.cat3399.core.emote.EmoteBitmapLoader
+import blbl.cat3399.core.image.ImageLoader
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.log.CrashTracker
 import blbl.cat3399.core.log.MemoryProbe
@@ -38,6 +41,18 @@ class BlblApp : Application() {
             runCatching { ReplyEmotePanelRepository.warmup(this@BlblApp) }
                 .onFailure { AppLog.w("BlblApp", "reply emote warmup failed", it) }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ImageLoader.trimMemory(level)
+        EmoteBitmapLoader.trimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        ImageLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        EmoteBitmapLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
     companion object {

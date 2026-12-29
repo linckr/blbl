@@ -1,5 +1,6 @@
 package blbl.cat3399.core.image
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.ColorDrawable
@@ -8,17 +9,20 @@ import androidx.collection.LruCache
 import blbl.cat3399.R
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.net.BiliClient
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 object ImageLoader {
     private const val TAG = "ImageLoader"
+    private const val FALLBACK_MAX_DECODE_WIDTH = 1280
+    private const val FALLBACK_MAX_DECODE_HEIGHT = 720
     private val placeholder = ColorDrawable(0xFF2A2A2A.toInt())
     private val inFlight = WeakHashMap<ImageView, Job>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -30,8 +34,18 @@ object ImageLoader {
     /** Current cache footprint in bytes (LruCache sized by byteCount). Used by MemoryProbe. */
     fun cacheBytes(): Int = cache.size()
 
+    fun trimMemory(level: Int) {
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> cache.evictAll()
+
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.trimToSize(cache.maxSize() / 2)
+        }
+    }
+
     fun loadInto(view: ImageView, url: String?) {
-        val normalized = normalizeImageUrl(url)
+        val normalized = ImageUrl.normalizeBiliImageUrl(url)
 
         if (normalized == null) {
             view.setTag(R.id.tag_image_loader_url, null)
@@ -58,49 +72,68 @@ object ImageLoader {
         }
 
         val cached = cache.get(normalized)
-        if (cached != null) {
+        if (cached != null && !cached.isRecycled) {
             view.setImageBitmap(cached)
             return
         }
 
         if (view.drawable !== placeholder) view.setImageDrawable(placeholder)
-        val job = scope.launch {
+        val reqWidth = view.width.takeIf { it > 0 } ?: FALLBACK_MAX_DECODE_WIDTH
+        val reqHeight = view.height.takeIf { it > 0 } ?: FALLBACK_MAX_DECODE_HEIGHT
+        val viewRef = WeakReference(view)
+        lateinit var job: Job
+        job = scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) { BiliClient.getBytes(normalized) }
-                val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                val bmp = withContext(Dispatchers.Default) { decodeSampledBitmap(bytes, reqWidth, reqHeight) }
                 if (bmp != null) {
                     cache.put(normalized, bmp)
-                    if ((view.getTag(R.id.tag_image_loader_url) as? String) == normalized) {
-                        view.setImageBitmap(bmp)
+                    val target = viewRef.get()
+                    if (target != null && (target.getTag(R.id.tag_image_loader_url) as? String) == normalized) {
+                        target.setImageBitmap(bmp)
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 AppLog.w(TAG, "load failed url=$normalized", t)
+            } finally {
+                val target = viewRef.get()
+                if (target != null && inFlight[target] === job) {
+                    inFlight.remove(target)
+                }
             }
         }
         inFlight[view] = job
     }
 
-    private fun normalizeImageUrl(url: String?): String? {
-        val raw = url?.trim().takeIf { !it.isNullOrBlank() } ?: return null
-        if (raw.startsWith("//")) return "https:$raw"
-        if (!raw.startsWith("http://")) return raw
+    private fun decodeSampledBitmap(bytes: ByteArray, reqWidth: Int, reqHeight: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) {
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(srcW, srcH, reqWidth, reqHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
 
-        val host = raw.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
-        val isBiliCdn =
-            host == "hdslb.com" ||
-                host.endsWith(".hdslb.com") ||
-                host == "bilibili.com" ||
-                host.endsWith(".bilibili.com") ||
-                host == "bilivideo.com" ||
-                host.endsWith(".bilivideo.com") ||
-                host == "bilivideo.cn" ||
-                host.endsWith(".bilivideo.cn")
-        return if (isBiliCdn) raw.replaceFirst("http://", "https://") else raw
+    private fun calculateInSampleSize(srcWidth: Int, srcHeight: Int, reqWidth: Int, reqHeight: Int): Int {
+        val targetW = reqWidth.coerceAtLeast(1)
+        val targetH = reqHeight.coerceAtLeast(1)
+        var sampleSize = 1
+        while (srcWidth / (sampleSize * 2) >= targetW && srcHeight / (sampleSize * 2) >= targetH) {
+            sampleSize *= 2
+        }
+        return sampleSize
     }
 
     private fun maxCacheBytes(): Int {
-        val maxMemory = Runtime.getRuntime().maxMemory().toInt()
-        return maxMemory / 16
+        val maxMemory = Runtime.getRuntime().maxMemory().coerceAtLeast(64L * 1024L * 1024L)
+        return (maxMemory / 16L).coerceIn(4L * 1024L * 1024L, 64L * 1024L * 1024L).toInt()
     }
 }

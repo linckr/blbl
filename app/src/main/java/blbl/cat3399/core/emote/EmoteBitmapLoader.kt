@@ -1,8 +1,10 @@
 package blbl.cat3399.core.emote
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.collection.LruCache
+import blbl.cat3399.core.image.ImageUrl
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.net.BiliClient
 import java.util.concurrent.ConcurrentHashMap
@@ -12,7 +14,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object EmoteBitmapLoader {
     private const val TAG = "EmoteBitmapLoader"
@@ -31,8 +32,20 @@ object EmoteBitmapLoader {
     /** Current emote cache footprint in bytes. Used by MemoryProbe. */
     fun cacheBytes(): Int = synchronized(lock) { cache.size() }
 
+    fun trimMemory(level: Int) {
+        synchronized(lock) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> cache.evictAll()
+
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.trimToSize(cache.maxSize() / 2)
+            }
+        }
+    }
+
     fun getCached(url: String): Bitmap? {
-        val normalized = normalizeImageUrl(url) ?: return null
+        val normalized = ImageUrl.normalizeBiliImageUrl(url) ?: return null
         if (normalized.isBlank()) return null
         synchronized(lock) {
             return cache.get(normalized)
@@ -40,12 +53,12 @@ object EmoteBitmapLoader {
     }
 
     fun prefetch(url: String?) {
-        val normalized = normalizeImageUrl(url) ?: return
+        val normalized = ImageUrl.normalizeBiliImageUrl(url) ?: return
         load(normalized) { /* no-op */ }
     }
 
     fun load(url: String, onResult: (Bitmap?) -> Unit) {
-        val normalized = normalizeImageUrl(url)
+        val normalized = ImageUrl.normalizeBiliImageUrl(url)
         if (normalized == null || normalized.isBlank()) {
             onResult(null)
             return
@@ -104,27 +117,9 @@ object EmoteBitmapLoader {
         }
     }
 
-    private fun normalizeImageUrl(url: String?): String? {
-        val raw = url?.trim().takeIf { !it.isNullOrBlank() } ?: return null
-        if (raw.startsWith("//")) return "https:$raw"
-        if (!raw.startsWith("http://")) return raw
-
-        val host = raw.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
-        val isBiliCdn =
-            host == "hdslb.com" ||
-                host.endsWith(".hdslb.com") ||
-                host == "bilibili.com" ||
-                host.endsWith(".bilibili.com") ||
-                host == "bilivideo.com" ||
-                host.endsWith(".bilivideo.com") ||
-                host == "bilivideo.cn" ||
-                host.endsWith(".bilivideo.cn")
-        return if (isBiliCdn) raw.replaceFirst("http://", "https://") else raw
-    }
-
     private fun maxCacheBytes(): Int {
-        val maxMemory = Runtime.getRuntime().maxMemory().toInt()
+        val maxMemory = Runtime.getRuntime().maxMemory().coerceAtLeast(64L * 1024L * 1024L)
         // Keep this smaller than ImageLoader's cache; emotes are numerous.
-        return (maxMemory / 32).coerceAtLeast(2 * 1024 * 1024)
+        return (maxMemory / 32L).coerceIn(2L * 1024L * 1024L, 16L * 1024L * 1024L).toInt()
     }
 }

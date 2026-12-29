@@ -4,6 +4,24 @@ import blbl.cat3399.core.net.BiliClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object ImageUrl {
+    fun normalizeBiliImageUrl(url: String?): String? {
+        val raw = url?.trim().takeIf { !it.isNullOrBlank() } ?: return null
+        if (raw.startsWith("//")) return "https:$raw"
+        if (!raw.startsWith("http://")) return raw
+
+        val host = raw.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+        val isBiliCdn =
+            host == "hdslb.com" ||
+                host.endsWith(".hdslb.com") ||
+                host == "bilibili.com" ||
+                host.endsWith(".bilibili.com") ||
+                host == "bilivideo.com" ||
+                host.endsWith(".bilivideo.com") ||
+                host == "bilivideo.cn" ||
+                host.endsWith(".bilivideo.cn")
+        return if (isBiliCdn) raw.replaceFirst("http://", "https://") else raw
+    }
+
     private fun imageQuality(): String = runCatching { BiliClient.prefs.imageQuality }.getOrDefault("medium")
 
     private fun normalize(url: String): String {
