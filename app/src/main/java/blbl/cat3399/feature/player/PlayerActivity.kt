@@ -3777,7 +3777,7 @@ class PlayerActivity : BaseActivity() {
             else -> currentVideoHasLandscapeDimensions
         }
         val desired = resolveVodExoRenderView(
-            AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
+            BiliClient.prefs.playerRenderViewType,
             android.os.Build.DEVICE,
             qn,
             isLandscape,
@@ -3816,7 +3816,7 @@ class PlayerActivity : BaseActivity() {
         parent.addView(replacement, index, params)
         replacement.player = engine?.exoPlayer
         replacement.doOnLayout { if (videoPlayerView === replacement) configureSubtitleView() }
-        AppLog.i("Player", "VOD render=${if (useHdrView) "SurfaceView HDR" else "TextureView"}")
+        AppLog.i("Player", "VOD render=${if (useHdrView) "SurfaceView" else "TextureView"}")
     }
 
     private fun applyRenderForEngine(engine: BlblPlayerEngine, prefs: AppPrefs) {

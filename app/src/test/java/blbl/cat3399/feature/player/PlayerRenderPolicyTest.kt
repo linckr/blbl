@@ -5,27 +5,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlayerRenderPolicyTest {
-    @Test fun ak30a5UsesSurfaceOnlyForVerifiedLandscapeHdr() {
+    @Test fun ak30a5AutoModeUsesSurfaceOnlyForLandscape4kAndHdr() {
+        val auto = AppPrefs.PLAYER_RENDER_VIEW_AUTO
         val texture = AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW
         val surface = AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW
-        assertEquals(surface, resolveVodExoRenderView(texture, "ak30a5", 125, isLandscape = true))
-        assertEquals(texture, resolveVodExoRenderView(texture, "ak30a5", 125, isLandscape = false))
-        assertEquals(texture, resolveVodExoRenderView(texture, "ak30a5", 120, isLandscape = true))
-        assertEquals(texture, resolveVodExoRenderView(texture, "tcl_m7642", 125, isLandscape = true))
-        assertEquals(texture, resolveVodExoRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, "ak30a5", 120, isLandscape = false))
+        assertEquals(surface, resolveVodExoRenderView(auto, "ak30a5", 125, isLandscape = true))
+        assertEquals(surface, resolveVodExoRenderView(auto, "ak30a5", 120, isLandscape = true))
+        assertEquals(texture, resolveVodExoRenderView(auto, "ak30a5", 125, isLandscape = false))
+        assertEquals(texture, resolveVodExoRenderView(auto, "ak30a5", 120, isLandscape = false))
+        assertEquals(texture, resolveVodExoRenderView(auto, "ak30a5", 80, isLandscape = true))
+        assertEquals(texture, resolveVodExoRenderView(auto, "ak30a5", 0, isLandscape = false))
+        assertEquals(texture, resolveVodExoRenderView(auto, "tcl_m7642", 125, isLandscape = true))
+        assertEquals(surface, resolveVodExoRenderView(auto, "other_tv", 80, isLandscape = true))
     }
 
     @Test fun automaticModeUsesVerifiedTclOutputPath() {
-        assertEquals(AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
-            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, "tcl_m7642"))
-        assertEquals(AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW,
-            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, "other_tv"))
+        assertEquals(
+            AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
+            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, "tcl_m7642"),
+        )
+        assertEquals(
+            AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW,
+            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_AUTO, "other_tv"),
+        )
     }
 
     @Test fun explicitRenderChoicesSurviveDeviceWorkaround() {
-        assertEquals(AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW,
-            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW, "tcl_m7642"))
-        assertEquals(AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW,
-            resolvePlayerRenderView(AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW, "other_tv"))
+        val texture = AppPrefs.PLAYER_RENDER_VIEW_TEXTURE_VIEW
+        val surface = AppPrefs.PLAYER_RENDER_VIEW_SURFACE_VIEW
+        assertEquals(surface, resolvePlayerRenderView(surface, "tcl_m7642"))
+        assertEquals(texture, resolvePlayerRenderView(texture, "other_tv"))
+        assertEquals(texture, resolveVodExoRenderView(texture, "ak30a5", 125, isLandscape = true))
+        assertEquals(texture, resolveVodExoRenderView(texture, "ak30a5", 120, isLandscape = true))
+        assertEquals(surface, resolveVodExoRenderView(surface, "ak30a5", 80, isLandscape = false))
+        assertEquals(surface, resolveVodExoRenderView(surface, "tcl_m7642", 120, isLandscape = false))
     }
 }

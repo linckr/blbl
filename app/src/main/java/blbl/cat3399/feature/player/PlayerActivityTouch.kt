@@ -56,6 +56,8 @@ internal data class PlayerTouchSeekSnapshot(
 internal interface PlayerTouchGestureHost {
     val activity: Activity
     val binding: ActivityPlayerBinding
+    val videoView: View
+        get() = binding.playerView
     val lifecycleScope: LifecycleCoroutineScope
     val player: BlblPlayerEngine?
     val controlsVisibleForTouch: Boolean
@@ -98,6 +100,8 @@ private class VodPlayerTouchHost(
         get() = playerActivity
     override val binding: ActivityPlayerBinding
         get() = playerActivity.binding
+    override val videoView: View
+        get() = playerActivity.videoPlayerView
     override val lifecycleScope: LifecycleCoroutineScope
         get() = playerActivity.lifecycleScope
     override val player: BlblPlayerEngine?
@@ -769,12 +773,12 @@ internal class PlayerTouchController(
 
     private fun gestureLayerWidth(): Float {
         return overlayBinding.touchGestureLayer.width.toFloat().takeIf { it > 0f }
-            ?: binding.playerView.width.toFloat()
+            ?: host.videoView.width.toFloat()
     }
 
     private fun gestureLayerHeight(): Float {
         return overlayBinding.touchGestureLayer.height.toFloat().takeIf { it > 0f }
-            ?: binding.playerView.height.toFloat()
+            ?: host.videoView.height.toFloat()
     }
 
     private fun hasExceededTouchSlop(x: Float, y: Float): Boolean {
