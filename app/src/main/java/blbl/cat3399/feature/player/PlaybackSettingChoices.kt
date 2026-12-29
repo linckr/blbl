@@ -26,16 +26,20 @@ internal object PlaybackSettingChoices {
     val danmakuTextSizes: List<Int> = subtitleTextSizes
     val danmakuAreas: List<Pair<Float, String>> = AppPrefs.DANMAKU_AREA_OPTIONS.map { it to "${(it * 100f).roundToInt()}%" }
     val danmakuStrokeWidths: List<Int> = listOf(0, 2, 4, 6)
-    val danmakuFontWeights: List<DanmakuFontWeight> = listOf(DanmakuFontWeight.Normal, DanmakuFontWeight.Bold)
+    val danmakuFontWeights: List<DanmakuFontWeight> by lazy {
+        listOf(DanmakuFontWeight.Normal, DanmakuFontWeight.Bold)
+    }
     val danmakuLaneDensities: List<DanmakuLaneDensity> =
         listOf(DanmakuLaneDensity.Sparse, DanmakuLaneDensity.Standard, DanmakuLaneDensity.Dense)
     val danmakuSpeeds: List<Int> = (1..10).toList()
     val aiShieldLevels: List<Int> = (1..10).toList()
 
-    fun formatDanmakuOpacityLabel(opacity: Float): String =
-        if (abs(opacity - 0.6f) < 0.001f) {
-            String.format(Locale.US, "%.2f（建议大于0.6）", opacity)
-        } else {
-            String.format(Locale.US, "%.2f", opacity)
-        }
+    fun formatDanmakuOpacityLabel(opacity: Float): String = formatDanmakuOpacityChoiceLabel(opacity)
 }
+
+internal fun formatDanmakuOpacityChoiceLabel(opacity: Float): String =
+    if (abs(opacity - 0.6f) < 0.001f) {
+        String.format(Locale.US, "%.2f（建议大于0.6）", opacity)
+    } else {
+        String.format(Locale.US, "%.2f", opacity)
+    }
