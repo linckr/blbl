@@ -41,6 +41,8 @@ import blbl.cat3399.core.model.Danmaku
 import blbl.cat3399.core.model.LiveSuperChat
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.prefs.AppPrefs
+import blbl.cat3399.core.ui.ActivityStackLimiter
+import blbl.cat3399.feature.player.PlayerActivity
 import blbl.cat3399.feature.player.resolvePlayerRenderView
 import blbl.cat3399.core.prefs.PlayerCustomShortcutAction
 import blbl.cat3399.core.prefs.PlayerCustomShortcutTrigger
@@ -204,6 +206,11 @@ class LivePlayerActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PlayerOsdSizing.applyTheme(this)
+        ActivityStackLimiter.register(
+            group = PlayerActivity.ACTIVE_PLAYER_STACK_GROUP,
+            activity = this,
+            maxDepth = PlayerActivity.ACTIVE_PLAYER_MAX_DEPTH,
+        )
         val prefs = BiliClient.prefs
         val playerInflater = PlayerOsdSizing.cloneInflater(this, layoutInflater)
         val root =
@@ -563,6 +570,7 @@ class LivePlayerActivity : BaseActivity() {
         val releaseStart = SystemClock.elapsedRealtime()
         player?.release()
         val releaseCostMs = SystemClock.elapsedRealtime() - releaseStart
+        ActivityStackLimiter.unregister(group = PlayerActivity.ACTIVE_PLAYER_STACK_GROUP, activity = this)
         AppLog.i("LivePlayer", "player:release:done cost=${releaseCostMs}ms")
         player = null
         val totalCostMs = SystemClock.elapsedRealtime() - t0

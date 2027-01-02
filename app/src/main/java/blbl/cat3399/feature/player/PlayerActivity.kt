@@ -25,6 +25,7 @@ import android.widget.SeekBar
 import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -345,6 +346,7 @@ class PlayerActivity : BaseActivity() {
     private var playUrlAutoRefreshJob: kotlinx.coroutines.Job? = null
     private var playUrlAutoRefreshToken: Int = 0
     private var playUrlAutoRefreshLastReloadAtElapsedMs: Long = 0L
+    private var lastPlayableForAutoRefresh: Playable? = null
 
     internal var currentVideoShot: VideoShot? = null
     internal var videoShotImageCache: VideoShotImageCache? = null
@@ -683,6 +685,7 @@ class PlayerActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         PlayerOsdSizing.applyTheme(this)
         ActivityStackLimiter.register(group = ACTIVITY_STACK_GROUP, activity = this, maxDepth = ACTIVITY_STACK_MAX_DEPTH)
+        ActivityStackLimiter.register(group = ACTIVE_PLAYER_STACK_GROUP, activity = this, maxDepth = ACTIVE_PLAYER_MAX_DEPTH)
         val prefs = BiliClient.prefs
         val playerInflater = PlayerOsdSizing.cloneInflater(this, layoutInflater)
         val baseRenderView = resolveVodExoRenderView(prefs.playerRenderViewType, android.os.Build.DEVICE, qn = 0, isLandscape = false)
@@ -1838,7 +1841,15 @@ class PlayerActivity : BaseActivity() {
                 exitTraceLog("exitCleanup:detachView:onStop", "cost=${detachCostMs}ms")
             }
         }
-        if (releaseDecoderOnStop && !isChangingConfigurations) {
+        if (!isChangingConfigurations) {
+            cancelPlayUrlAutoRefresh(reason = "stop", clearPlayable = false)
+        }
+        val shouldReleaseBackgroundDecoder =
+            !isChangingConfigurations &&
+                !isFinishing &&
+                !exitCleanupRequested &&
+                (releaseDecoderOnStop || player is ExoPlayerEngine)
+        if (shouldReleaseBackgroundDecoder) {
             releaseDecoderNowForBackground()
         } else {
             val flush = !isFinishing && !isChangingConfigurations && !exitCleanupRequested
@@ -1850,24 +1861,29 @@ class PlayerActivity : BaseActivity() {
         super.onStart()
         val engine = player ?: return
         val exo = (engine as? ExoPlayerEngine)?.exoPlayer
-        if (!resumeAfterDecoderRelease) return
         if (exitCleanupRequested || isFinishing || isDestroyed) return
+        if (resumeAfterDecoderRelease) {
+            val pos = resumeAfterDecoderReleasePositionMs.coerceAtLeast(0L)
+            val playWhenReadyAfterReturn = resumeAfterDecoderReleasePlayWhenReady
+            resumeAfterDecoderRelease = false
+            resumeAfterDecoderReleasePositionMs = 0L
+            resumeAfterDecoderReleasePlayWhenReady = true
+            trace?.log("exo:releaseOnStop:resume", "pos=${pos}ms")
 
-        val pos = resumeAfterDecoderReleasePositionMs.coerceAtLeast(0L)
-        val playWhenReadyAfterReturn = resumeAfterDecoderReleasePlayWhenReady
-        resumeAfterDecoderRelease = false
-        resumeAfterDecoderReleasePositionMs = 0L
-        resumeAfterDecoderReleasePlayWhenReady = true
-        trace?.log("exo:releaseOnStop:resume", "pos=${pos}ms")
-
-        if (exo != null && ::binding.isInitialized && videoPlayerView.player == null) {
-            videoPlayerView.player = exo
+            if (exo != null && ::binding.isInitialized && videoPlayerView.player == null) {
+                videoPlayerView.player = exo
+            }
+            resumeExpiredUrlReloadArmed = true
+            resumeExpiredUrlReloadAttempted = false
+            engine.playWhenReady = playWhenReadyAfterReturn
+            engine.prepare()
+            if (pos > 0L) engine.seekTo(pos)
         }
-        resumeExpiredUrlReloadArmed = true
-        resumeExpiredUrlReloadAttempted = false
-        engine.playWhenReady = playWhenReadyAfterReturn
-        engine.prepare()
-        if (pos > 0L) engine.seekTo(pos)
+        if (playUrlAutoRefreshJob == null) {
+            lastPlayableForAutoRefresh?.let { playable ->
+                schedulePlayUrlAutoRefresh(playable = playable, reason = "foreground_start")
+            }
+        }
     }
 
     private fun consumeTransientPlaybackResumeIfNeeded() {
@@ -1988,6 +2004,7 @@ class PlayerActivity : BaseActivity() {
         player = null
         pageListToken?.let(PlayerPlaylistStore::remove)
         ActivityStackLimiter.unregister(group = ACTIVITY_STACK_GROUP, activity = this)
+        ActivityStackLimiter.unregister(group = ACTIVE_PLAYER_STACK_GROUP, activity = this)
         trace?.log("activity:onDestroy:beforeSuper")
         val totalCostMs = SystemClock.elapsedRealtime() - t0
         if (exitTraceStartAtMs > 0L) {
@@ -2615,18 +2632,19 @@ class PlayerActivity : BaseActivity() {
         return msg.contains("403") || msg.contains("404") || msg.contains("410") || msg.contains("forbidden")
     }
 
-    internal fun cancelPlayUrlAutoRefresh(reason: String) {
+    internal fun cancelPlayUrlAutoRefresh(reason: String, clearPlayable: Boolean = true) {
         // Media3 enforces single-thread access (player is created/accessed on main).
         // Ensure cancel/token mutation happens on main to avoid races with the auto-refresh job.
         if (Thread.currentThread() !== Looper.getMainLooper().thread) {
             lifecycleScope.launch(Dispatchers.Main.immediate) {
-                cancelPlayUrlAutoRefresh(reason = reason)
+                cancelPlayUrlAutoRefresh(reason = reason, clearPlayable = clearPlayable)
             }
             return
         }
         playUrlAutoRefreshJob?.cancel()
         playUrlAutoRefreshJob = null
         playUrlAutoRefreshToken++
+        if (clearPlayable) lastPlayableForAutoRefresh = null
         trace?.log("playurl:autoRefresh:cancel", "reason=$reason")
     }
 
@@ -2641,6 +2659,7 @@ class PlayerActivity : BaseActivity() {
         }
         if (exitCleanupRequested || isFinishing || isDestroyed) return
         val exo = player ?: return
+        lastPlayableForAutoRefresh = playable
 
         playUrlAutoRefreshJob?.cancel()
         playUrlAutoRefreshJob = null
@@ -2679,6 +2698,7 @@ class PlayerActivity : BaseActivity() {
             lifecycleScope.launch(Dispatchers.Main.immediate) {
                 delay(delayMs)
                 if (token != playUrlAutoRefreshToken) return@launch
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
                 val exo2 = player ?: return@launch
                 if (exitCleanupRequested || isFinishing || isDestroyed) return@launch
                 if (currentBvid != bvid || currentCid != cid) return@launch
@@ -3744,6 +3764,8 @@ class PlayerActivity : BaseActivity() {
         internal const val EXTRA_ENGINE_SWITCH_SESSION_JSON = "engine_switch_session_json"
         private const val ACTIVITY_STACK_GROUP: String = "player_up_flow"
         private const val ACTIVITY_STACK_MAX_DEPTH: Int = 3
+        internal const val ACTIVE_PLAYER_STACK_GROUP: String = "active_player"
+        internal const val ACTIVE_PLAYER_MAX_DEPTH: Int = 1
         internal const val SEEK_MAX = 10_000
         internal const val AUTO_HIDE_MS = 4_000L
         internal const val EDGE_TAP_THRESHOLD = 0.4f

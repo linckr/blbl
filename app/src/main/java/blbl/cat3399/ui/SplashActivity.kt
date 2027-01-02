@@ -30,7 +30,11 @@ open class SplashActivity : BaseActivity() {
         window?.decorView?.post {
             if (isFinishing || isDestroyed) return@post
             startActivity(
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                ),
             )
             finish()
             suppressTransitionAnimation()
