@@ -53,6 +53,7 @@
 - **杜比音频可选软解**：默认构建不包含 GPL-3.0 扩展；若目标电视未向 MediaCodec 暴露 AC-3 / E-AC-3 解码器，可在构建时按需附加 `-PenableDolbySoftwareDecoder=true` 启用 Jellyfin Media3 1.8.0 FFmpeg 软解（输出 PCM）。
 - **电视端交互增强**：推荐卡片补全发布时间、四组页面支持自定义显示顺序、侧栏多账号切换与失败回滚保护、详情页新增「稍后再看」按钮、断网前置提示、滚动弹幕整数像素对齐。
 - **低内存与防泄漏治理**：解耦全局播放列表闭包并补齐详情页 token 释放、`ExoPlayer` 释放时自动清理临时 `.mpd` 缓存、`<= 3GB` 内存设备自动收紧回看缓冲与弹幕位图池上限、接入 `onTrimMemory` 缓存裁切与图片降采样解码、严格区分 HTTP 错误与弹幕分片退避重试、Release 构建关闭周期性弹幕性能日志。
+- **电视桌面重进与后台播放回收**：`MainActivity` 启用 `singleTask` 并配合启动页 `CLEAR_TOP | SINGLE_TOP` 消除重复实例堆叠，点播/直播共享单一活跃播放器上限，`PlayerActivity` 退后台时立即释放 `ExoPlayer` 解码器并暂停 `playurl` 定时续期，回前台自动断点恢复。
 
 ## 更新源
 

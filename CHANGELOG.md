@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.1.2（linckr/blbl 生命周期与后台播放回收加固，2027-01-02）
+
+### 电视端防堆叠与后台泄漏修复
+1. 为 `MainActivity` 设置 `android:launchMode="singleTask"`，并在 `SplashActivity` 跳转时附加 `FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`，解决电视桌面反复重进 App 时首页与播放器多实例堆叠的问题
+2. 新增点播与直播共享的单一活跃播放器栈组（`active_player`，上限 1），避免异常路径同时残留多个 `PlayerActivity` / `LivePlayerActivity`
+3. 强化 `PlayerActivity` 退后台清理：`onStop()` 时立即取消 `playUrlAutoRefresh` 定时续期，并在使用 `ExoPlayerEngine` 时立即释放后台解码器（`onStart()` 回到前台自动从断点恢复播放并重新调度续期），杜绝后台静默重载视频流与硬件解码器占用
+
 ## 0.1.2（linckr/blbl 电视改造与稳定性加固，2026-12-29）
 
 ### 电视端功能与体验改造
